@@ -121,12 +121,12 @@ def generate_multi_aoa_journal(case_path):
     lines.append("(exit)")
 
     journal_path.write_text("\n".join(lines))
-    print(f"🧾 Created journal: {journal_path.name}")
+    print(f"Created journal: {journal_path.name}")
     return journal_path
 
 
 def run_fluent(journal_file):
-    print(f"\n🌀 Running {journal_file.name} ...")
+    print(f"\nRunning {journal_file.name} ...")
 
     cmd = [
         FLUENT_PATH,
@@ -143,9 +143,9 @@ def run_fluent(journal_file):
     try:
         stdout, stderr = proc.communicate(timeout=3600)
         (journal_file.with_suffix(".log")).write_text(stdout)
-        print(f"✅ Finished: {journal_file.name}")
+        print(f"Finished: {journal_file.name}")
     except subprocess.TimeoutExpired:
-        print(f"⚠️ Timeout: {journal_file.name}")
+        print(f"Timeout: {journal_file.name}")
         proc.kill()
     finally:
         time.sleep(8)
@@ -220,24 +220,24 @@ def extract_all_frp(folder):
 def main():
     case_files = sorted(CASES_DIR.glob("*.cas*"))
     if not case_files:
-        print("❌ No case files.")
+        print("No case files.")
         return
 
     for case_file in case_files:
         journal = generate_multi_aoa_journal(case_file)
         run_fluent(journal)
 
-    print("\n📊 Extracting...")
+    print("\nExtracting...")
     df = extract_all_frp(OUTPUT_DIR)
 
     if df is not None:
         out = OUTPUT_DIR / "all_forces_summary.csv"
         df.to_csv(out, index=False)
-        print(f"✅ Saved: {out}")
+        print(f"Saved: {out}")
     else:
-        print("⚠️ No FRP data found.")
+        print("No FRP data found.")
 
-    print("\n🎯 Completed!")
+    print("\nCompleted!")
 
 
 if __name__ == "__main__":
