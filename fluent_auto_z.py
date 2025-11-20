@@ -97,7 +97,6 @@ def generate_multi_aoa_journal(case_path):
                     f'(ti-menu-load-string "report/reference-values velocity 20.0")',
                     f'(ti-menu-load-string "report/reference-values area  0.3889")',
                     f'(ti-menu-load-string "report/reference-values length 0.4")',
-                    f'(ti.menu-load-string "monitors/")'
                     f'(ti-menu-load-string "solve/initialize hyb-initialization")',
                     f'(ti-menu-load-string "solve/iterate {ITERATIONS}")',
                     f'(ti-menu-load-string "report/forces/wall-forces yes {report_cos:.3f} 0 {report_sin:.3f} yes {cd_file.as_posix()}")',
@@ -135,10 +134,7 @@ def generate_multi_aoa_journal(case_path):
 
 def run_fluent(journal_file):
     print(f"\nRunning {journal_file.name} ...")
-<<<<<<< HEAD
-=======
     start_time = time.time()
->>>>>>> f2f2afa (Popravek robnih pogojev)
 
     cmd = [
         FLUENT_PATH,
@@ -152,17 +148,6 @@ def run_fluent(journal_file):
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
-<<<<<<< HEAD
-    try:
-        stdout, stderr = proc.communicate(timeout=3600)
-        (journal_file.with_suffix(".log")).write_text(stdout)
-        print(f"Finished: {journal_file.name}")
-    except subprocess.TimeoutExpired:
-        print(f"Timeout: {journal_file.name}")
-        proc.kill()
-    finally:
-        time.sleep(8)
-=======
     log_path = journal_file.with_suffix(".log")
     with open(log_path, "w", encoding="utf-8") as log_file:
         for line in proc.stdout:   # stream output line by line
@@ -174,7 +159,6 @@ def run_fluent(journal_file):
     proc.wait()
     elapsed = time.time() - start_time
     print(f"\nFinished: {journal_file.name} in {elapsed/60:.2f} minutes")
->>>>>>> f2f2afa (Popravek robnih pogojev)
 
 
 # ============================================================
