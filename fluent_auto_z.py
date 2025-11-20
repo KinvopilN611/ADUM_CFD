@@ -8,16 +8,17 @@ import time
 import re
 import pandas as pd
 from pathlib import Path
+import datetime
 
 # ========================== CONFIG ==========================
 FLUENT_PATH = r"D:\Programi\ANSYS Inc\ANSYS Student\v252\fluent\ntbin\win64\fluent.exe"
-CASES_DIR = Path(r"D:\ADUM\Aoa\fix_wall\z")
-OUTPUT_DIR = Path(r"D:\ADUM\Aoa\fix_wall\z\data")
-JOURNAL_DIR = Path(r"D:\ADUM\Aoa\Aoa_Auto\journals")
+CASES_DIR = Path(r"D:\ADUM\Aoa\boundary_select")
+OUTPUT_DIR = Path(r"D:\ADUM\Aoa\boundary_select\Data")
+JOURNAL_DIR = Path(r"D:\ADUM\Aoa\boundary_select")
 
-MIN_AOA = -8
-MAX_AOA = 20
-N_ANGLES = 28
+MIN_AOA = -5
+MAX_AOA = 25
+N_ANGLES = 31
 VELOCITY = 20.0
 ITERATIONS = 150
 N_CORES = 4
@@ -62,13 +63,15 @@ def generate_multi_aoa_journal(case_path):
 
         cd_file = OUTPUT_DIR / f"cd_{case_name}_{label}.frp"
         cl_file = OUTPUT_DIR / f"cl_{case_name}_{label}.frp"
-        if aoa > 0:
+        if aoa > 5:
             lines += [
                 f"; ---- AoA = {aoa:.1f} deg ----",
                 f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")',
                 f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ pressure-outlet")',
                 f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
                 f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
                 f'(ti-menu-load-string "define/boundary-conditions/pressure-outlet wall_z_ yes no 0 no yes no no yes 5 10 yes no no no")',
                 f'(ti-menu-load-string "report/reference-values density 1.225")',
                 f'(ti-menu-load-string "report/reference-values velocity 20.0")',
@@ -80,18 +83,21 @@ def generate_multi_aoa_journal(case_path):
                 f'(ti-menu-load-string "report/forces/wall-forces yes {-report_sin:.3f} 0 {report_cos:.3f} yes {cl_file.as_posix()}")',
                 ""
         ]
-        elif aoa < 0:
+        elif aoa < -5:
                 lines += [
                     f"; ---- AoA = {aoa:.1f} deg ----",
                     f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")',
                     f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- pressure-outlet")',
+                    f'(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")',
                     f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
                     f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                    f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
                     f'(ti-menu-load-string "define/boundary-conditions/pressure-outlet wall_z- yes no 0 no yes no no yes 5 10 yes no no no")',
                     f'(ti-menu-load-string "report/reference-values density 1.225")',
                     f'(ti-menu-load-string "report/reference-values velocity 20.0")',
                     f'(ti-menu-load-string "report/reference-values area  0.3889")',
                     f'(ti-menu-load-string "report/reference-values length 0.4")',
+                    f'(ti.menu-load-string "monitors/")'
                     f'(ti-menu-load-string "solve/initialize hyb-initialization")',
                     f'(ti-menu-load-string "solve/iterate {ITERATIONS}")',
                     f'(ti-menu-load-string "report/forces/wall-forces yes {report_cos:.3f} 0 {report_sin:.3f} yes {cd_file.as_posix()}")',
@@ -101,11 +107,13 @@ def generate_multi_aoa_journal(case_path):
         else:
             lines += [
                 f"; ---- AoA = {aoa:.1f} deg ----",
-                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- pressure-outlet")',
-                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ pressure-outlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")',
                 f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
-                f'(ti-menu-load-string "define/boundary-conditions/pressure-outlet wall_z_ yes no 0 no yes no no yes 5 10 yes no no no")',
-                f'(ti-menu-load-string "define/boundary-conditions/pressure-outlet wall_z- yes no 0 no yes no no yes 5 10 yes no no no")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
                 f'(ti-menu-load-string "report/reference-values density 1.225")',
                 f'(ti-menu-load-string "report/reference-values velocity 20.0")',
                 f'(ti-menu-load-string "report/reference-values area  0.3889")',
@@ -127,6 +135,10 @@ def generate_multi_aoa_journal(case_path):
 
 def run_fluent(journal_file):
     print(f"\nRunning {journal_file.name} ...")
+<<<<<<< HEAD
+=======
+    start_time = time.time()
+>>>>>>> f2f2afa (Popravek robnih pogojev)
 
     cmd = [
         FLUENT_PATH,
@@ -138,8 +150,9 @@ def run_fluent(journal_file):
         str(journal_file)
     ]
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
+<<<<<<< HEAD
     try:
         stdout, stderr = proc.communicate(timeout=3600)
         (journal_file.with_suffix(".log")).write_text(stdout)
@@ -149,6 +162,19 @@ def run_fluent(journal_file):
         proc.kill()
     finally:
         time.sleep(8)
+=======
+    log_path = journal_file.with_suffix(".log")
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        for line in proc.stdout:   # stream output line by line
+            timestamp = datetime.datetime.now().strftime("%H:%M:%S")
+            log_line = f"[{timestamp}] {line}"
+            print(log_line, end="")        # show live progress with time
+            log_file.write(log_line)       # save to log file
+
+    proc.wait()
+    elapsed = time.time() - start_time
+    print(f"\nFinished: {journal_file.name} in {elapsed/60:.2f} minutes")
+>>>>>>> f2f2afa (Popravek robnih pogojev)
 
 
 # ============================================================
