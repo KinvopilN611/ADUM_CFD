@@ -50,10 +50,10 @@ def generate_multi_aoa_journal(case_path):
         f'(ti-menu-load-string "file/read-case {case_path.as_posix()}")',
         '(ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")',
         "; ---- Initial report definitions ----",
-        '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 wing")',
+        '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names solid:1 wing")',
         '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001")',
-        '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names fluid:1 wing")',
+        '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names solid:1 wing")',
         '(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001")',
         ""
