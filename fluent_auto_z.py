@@ -12,15 +12,15 @@ import datetime
 
 # ========================== CONFIG ==========================
 FLUENT_PATH = r"D:\Programi\ANSYS Inc\ANSYS Student\v252\fluent\ntbin\win64\fluent.exe"
-CASES_DIR = Path(r"D:\ADUM\Aoa\boundary_select")
-OUTPUT_DIR = Path(r"D:\ADUM\Aoa\boundary_select\Data")
-JOURNAL_DIR = Path(r"D:\ADUM\Aoa\boundary_select")
+CASES_DIR = Path(r"D:\ADUM\Aoa\23_11_2025")
+OUTPUT_DIR = Path(r"D:\ADUM\Aoa\23_11_2025\data")
+JOURNAL_DIR = Path(r"D:\ADUM\Aoa\23_11_2025\journal")
 
-MIN_AOA = -5
-MAX_AOA = 25
-N_ANGLES = 31
+MIN_AOA = -1
+MAX_AOA = 1
+N_ANGLES = 3
 VELOCITY = 20.0
-ITERATIONS = 150
+ITERATIONS = 20
 N_CORES = 4
 # ============================================================
 
@@ -50,10 +50,10 @@ def generate_multi_aoa_journal(case_path):
         f'(ti-menu-load-string "file/read-case {case_path.as_posix()}")',
         '(ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")',
         "; ---- Initial report definitions ----",
-        '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names solid:1 wing")',
+        '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 wing")',
         '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001")',
-        '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names solid:1 wing")',
+        '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names fluid:1 wing")',
         '(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001")',
         ""
@@ -137,7 +137,7 @@ def generate_multi_aoa_journal(case_path):
                 ""
             ]
             
-    lines.append(f'(ti-menu-load-string "file/write-case-data {case_path.as_posix()}")')
+    lines.append(f'(ti-menu-load-string "file/write-case-data {(case_path.parent / case_name).as_posix()}")')
     lines.append("(exit)")
 
     journal_path.write_text("\n".join(lines))
@@ -175,70 +175,102 @@ def run_fluent(journal_file):
 
 
 # ============================================================
-#   FORCE EXTRACTOR — PRESERVES NEGATIVE AoA
+#   FORCE EXTRACTOR
 # ============================================================
 
-FORCE_REGEX = re.compile(
-    r"Forces - Direction Vector.*?Net.*?$", re.DOTALL | re.MULTILINE
-)
+def safe_float(token: str) -> float:
+    """Convert string to float, stripping parentheses if present."""
+    return float(token.strip("()"))
 
-ZONE_REGEX = re.compile(
-    r"(?P<zone>fluid:1|wing)\s+"
-    r"(?P<pN>[-0-9.eE+]+)\s+(?P<vN>[-0-9.eE+]+)\s+(?P<tN>[-0-9.eE+]+)\s+"
-    r"(?P<pC>[-0-9.eE+]+)\s+(?P<vC>[-0-9.eE+]+)\s+(?P<tC>[-0-9.eE+]+)"
-)
+def extract_values(lines, table_marker, row_name="Net"):
+    """Find the specified row after a given table marker."""
+    capture = False
+    for line in lines:
+        if table_marker in line:
+            capture = True
+            continue
+        if capture and line.strip().startswith(row_name):
+            parts = line.split()
+            if len(parts) >= 7:
+                try:
+                    pressC = safe_float(parts[4])
+                    totC = safe_float(parts[6])
+                    return pressC, totC
+                except ValueError:
+                    return None, None
+    return None, None
 
+def parse_force_report(filepath):
+    lines = filepath.read_text(encoding="utf-8", errors="ignore").splitlines()
 
-def parse_force_report(filepath: Path):
-    text = filepath.read_text(encoding="utf-8", errors="ignore")
-
-    block = FORCE_REGEX.search(text)
-    if not block:
-        return None
-
-    block = block.group()
-    zones = {}
-
-    for m in ZONE_REGEX.finditer(block):
-        z = m.group("zone")
-        zones[z] = {
-            "Pressure_N": float(m.group("pN")),
-            "Viscous_N":  float(m.group("vN")),
-            "Total_N":    float(m.group("tN")),
-            "Pressure_C": float(m.group("pC")),
-            "Viscous_C":  float(m.group("vC")),
-            "Total_C":    float(m.group("tC")),
-        }
-
-    # AoA from filename — preserves negative sign
-    aoa_match = re.search(r"aoa[_=-]+(-?\d+)", filepath.stem)
-    aoa = float(aoa_match.group(1)) if aoa_match else None
-
-    return {
-        "AoA": aoa,
-        "Lift_N": zones.get("wing", {}).get("Total_N", None),
-        "CL": zones.get("wing", {}).get("Total_C", None),
-        "Drag_N": zones.get("fluid:1", {}).get("Total_N", None),
-        "CD": zones.get("fluid:1", {}).get("Total_C", None),
-        "File": filepath.name
+    result = {
+        "Filename": filepath.name,
+        "AoA_deg": None,          # from filename
+        "AoA_reported": None,     # from Forces - Direction Vector
+        "CL": None,
+        "CD": None,
     }
 
+    # AoA from filename
+    # Pattern 1: aoa followed by optional separator (excluding -) and number
+    aoa_match = re.search(r"aoa[_=]*(-?\d+\.?\d*)", filepath.stem, re.IGNORECASE)
+    if aoa_match:
+        result["AoA_deg"] = float(aoa_match.group(1))
+    else:
+        # Pattern 2: cl_ or cd_ followed by number (fallback)
+        prefix_match = re.search(r"(?:cl|cd)[_=]*(-?\d+\.?\d*)", filepath.stem, re.IGNORECASE)
+        if prefix_match:
+            result["AoA_deg"] = float(prefix_match.group(1))
+
+    # AoA from Forces - Direction Vector
+    for line in lines:
+        if line.strip().startswith("Forces - Direction Vector"):
+            vec_match = re.search(r"\(([-0-9.eE+]+)\s+([-0-9.eE+]+)\s+([-0-9.eE+]+)\)", line)
+            if vec_match:
+                x = float(vec_match.group(1))
+                z = float(vec_match.group(3))
+                angle = math.degrees(math.atan2(z, x))
+                result["AoA_reported"] = angle
+            break
+
+    # Extract values - prioritize "Forces - Direction Vector" and "Net" row
+    pressC, totC = extract_values(lines, "Forces - Direction Vector", "Net")
+    
+    if totC is None:
+        pressC, totC = extract_values(lines, '"Force Report"', "Net")
+
+    if totC is not None:
+        if filepath.name.lower().startswith("cl_"):
+            result["CL"] = totC
+        elif filepath.name.lower().startswith("cd_"):
+            result["CD"] = totC
+
+    return result
 
 def extract_all_frp(folder):
-    rows = []
-    for f in sorted(Path(folder).glob("*.frp")):
-        parsed = parse_force_report(f)
-        if parsed:
-            rows.append(parsed)
-    if not rows:
+    folder = Path(folder)
+    print(f"Looking for .frp files in {folder}...")
+    files = sorted(folder.glob("*.frp"))
+    print(f"Found {len(files)} .frp files.")
+    
+    results = []
+    for file in files:
+        parsed = parse_force_report(file)
+        if parsed["AoA_deg"] is not None and (parsed["CL"] is not None or parsed["CD"] is not None):
+            results.append(parsed)
+        else:
+            print(f"Skipping {file.name}: AoA={parsed['AoA_deg']}, CL={parsed['CL']}, CD={parsed['CD']}")
+
+    if not results:
+        print("No valid results extracted.")
         return None
-    # No grouping — keep all rows distinct
-    return pd.DataFrame(rows).sort_values("AoA")
 
+    # Group by AoA and merge rows
+    df = pd.DataFrame(results)
+    df = df.groupby("AoA_deg", as_index=False).first()
+    
+    return df
 
-# ============================================================
-#                           MAIN
-# ============================================================
 
 def main():
     case_files = sorted(CASES_DIR.glob("*.cas*"))

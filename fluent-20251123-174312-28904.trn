@@ -1,0 +1,169 @@
+Auto-Transcript Start Time:  17:43:12, 23 Nov 2025 Central Europe Standard Time 
+Current Directory: "C:\Users\Uporabnik\Documents\ADUM\Code"
+
+              Welcome to ANSYS Fluent 2025 R2
+
+              Copyright 1987-2025 ANSYS, Inc. All Rights Reserved.
+              Unauthorized use, distribution or duplication is prohibited.
+              This product is subject to U.S. laws governing export and re-export.
+              For full Legal Notice, see documentation.
+
+Build Time: Jun 16 2025 10:42:46 EDT  Build Id: 10204  
+ 
+Connected License Server List:	<Shared_Web_License_Server>
+
+     --------------------------------------------------------------
+     This is a student version of ANSYS FLUENT. Usage of this product
+     license is limited to the terms and conditions specified in your ANSYS
+     license form, additional terms section.
+     --------------------------------------------------------------
+Host spawning Node 0 on machine "DESKTOP-O8PBIM3" (win64).
+
+-------------------------------------------------------------------------------------------------
+ID    Hostname         Core  O.S.         PID    Vendor                                          
+-------------------------------------------------------------------------------------------------
+n3    DESKTOP-O8PBIM3  4/8  Windows-x64  20800  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n2    DESKTOP-O8PBIM3  3/8  Windows-x64  28464  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n1    DESKTOP-O8PBIM3  2/8  Windows-x64  20432  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n0*   DESKTOP-O8PBIM3  1/8  Windows-x64  20268  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+host  DESKTOP-O8PBIM3       Windows-x64  33264  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+
+MPI Option Selected: intel
+Selected system interconnect: default
+-------------------------------------------------------------------------------------------------
+
+Cleanup script file is C:\\Users\\Uporabnik\\Documents\\ADUM\\Code\\cleanup-fluent-DESKTOP-O8PBIM3-33264.bat
+
+Graphics driver currently in use: dx11
+
+
+Posting ANSYS Product Improvement Program startup data
+Done.
+
+Reading journal file D:\ADUM\Aoa\boundary_select\round_aoa_sweep.jou...
+
+> ; ===============================================================
+; AoA Sweep Journal for case: round
+; ===============================================================
+(ti-menu-load-string "file/read-case D:/ADUM/Aoa/boundary_select/round.cas.h5")
+file/read-case D:/ADUM/Aoa/boundary_select/round.cas.h5Fast-loading "D:\Programi\ANSYS Inc\ANSYS Student\v252\fluent\fluent25.2.0\\addons\afd\lib\hdfio.bin"
+Done.
+Multicore SMT processors detected. Processor affinity set!
+
+Reading from DESKTOP-O8PBIM3:"D:/ADUM/Aoa/boundary_select/round.cas.h5" in NODE0 mode ...
+  Reading mesh ...
+      415253 cells,     1 cell zone  ...
+         415253 polyhedra cells,  zone id: 141
+     2419400 faces,     9 face zones ...
+        2376063 polygonal interior faces,  zone id: 140
+          36486 polygonal wall faces,  zone id: 54
+           2099 polygonal wall faces,  zone id: 47
+            669 polygonal velocity-inlet faces,  zone id: 53
+            239 polygonal pressure-outlet faces,  zone id: 52
+           2328 polygonal symmetry faces,  zone id: 51
+            575 polygonal velocity-inlet faces,  zone id: 50
+            573 polygonal velocity-inlet faces,  zone id: 49
+            368 polygonal velocity-inlet faces,  zone id: 48
+     1907765 nodes,     1 node zone  ...
+  Done.
+
+
+Building...
+     mesh
+	distributing mesh
+		parts....,
+		faces....,
+		nodes....,
+		cells....,
+        bandwidth reduction using Reverse Cuthill-McKee: 103339/6914 = 14.9463
+  Reading boundary layer flags ...
+  Done.
+
+     materials,
+     interface,
+     domains,
+	mixture
+     zones,
+	interior--fluid
+	wing
+	fluid:1
+	outlet
+	symmetry
+	inlet
+	wall_z-
+	wall_z_
+	wall
+	fluid
+     parallel,
+Done.
+
+Preparing mesh for display...
+Done.
+#t
+
+
+> (ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")
+report/reference-values/compute/velocity-inlet (wall wall_z_ wall_z- inlet)
+inlet#t
+
+
+> ; ---- Initial report definitions ----
+(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names solid:1 wing")
+solve/report-definitions/add cl lift force-vector 0 0 1 thread-names solid:1 
+Error: eval: unbound variable
+Error Object: solid:1
+wing
+Error: Invalid zone(wall or porous).
+Error Object: solid:1
+#f
+
+
+Error: An error or interrupt occurred in the previous operation.
+       Details have been printed to the text console transcript.
+Interrupting journal processing.
+Error Object: #f
+
+Warning: An error or interrupt occurred while reading the journal file.
+Some commands may not have been completed.
+
+
+> (cx-gui-do cx-activate-item "Information*OK")
+solve/report-definitions/add cl Object by name cl already exists!
+lift force-vector 
+
+non-fatal Error: invalid command [force-vector]
+
+
+0 0 1 thread-names fluid:1 
+
+> (cx-gui-do cx-set-list-tree-selections "NavigationPane*Frame2*Table1*List_Tree2" (list "Solution|Report Definitions|cl (Invalid)"))
+(cx-gui-do cx-list-tree-right-click "NavigationPane*Frame2*Table1*List_Tree2" )
+(cx-gui-do cx-activate-item "MenuBar*PopupMenuTree-cl (Invalid)*Delete")
+(cx-gui-do cx-activate-item "Question*OK")
+solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 
+zone id/name(2) [()] 
+
+/solve/report-definitions/add/cl> (cx-gui-do cx-set-list-tree-selections "NavigationPane*Frame2*Table1*List_Tree2" (list "Setup|Boundary Conditions|Wall|fluid:1 (wall, id=47)"))
+(cx-gui-do cx-list-tree-right-click "NavigationPane*Frame2*Table1*List_Tree2" )
+(cx-gui-do cx-set-list-tree-selections "NavigationPane*Frame2*Table1*List_Tree2" (list "Solution|Report Definitions|cl (Invalid)"))
+(cx-gui-do cx-set-list-tree-selections "NavigationPane*Frame2*Table1*List_Tree2" (list "Solution|Report Definitions|cl (Invalid)"))
+(cx-gui-do cx-list-tree-right-click "NavigationPane*Frame2*Table1*List_Tree2" )
+(cx-gui-do cx-activate-item "MenuBar*WriteSubMenu*Case...")
+(cx-gui-do cx-set-list-tree-selections "NavigationPane*Frame2*Table1*List_Tree2" (list "Solution|Report Definitions|cl (Invalid)"))
+(cx-gui-do cx-list-tree-right-click "NavigationPane*Frame2*Table1*List_Tree2" )
+(cx-gui-do cx-activate-item "MenuBar*PopupMenuTree-cl*Delete")
+(cx-gui-do cx-activate-item "Question*OK")
+(cx-gui-do cx-set-list-tree-selections "NavigationPane*Frame2*Table1*List_Tree2" (list ))
+(cx-gui-do cx-activate-item "MenuBar*WriteSubMenu*Case...")
+(cx-gui-do cx-set-file-dialog-entries "Select File" '( "D:/ADUM/Aoa/23_11_2025/round.cas.h5") "CFF Case Files (*.cas.h5 )")
+
+Writing to DESKTOP-O8PBIM3:"D:/ADUM/Aoa/23_11_2025/round.cas.h5" in NODE0 mode and compression level 1 ...
+Grouping cells for Laplace smoothing ...
+      415253 cells,     1 zone  ...
+     2419400 faces,     9 zones ...
+     1907765 nodes,     1 zone  ...
+  Done.
+
+  Writing boundary layer flags ...
+  Done.
+Done.

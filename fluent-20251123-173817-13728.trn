@@ -1,0 +1,487 @@
+Auto-Transcript Start Time:  17:38:17, 23 Nov 2025 Central Europe Standard Time 
+Current Directory: "C:\Users\Uporabnik\Documents\ADUM\Code"
+
+              Welcome to ANSYS Fluent 2025 R2
+
+              Copyright 1987-2025 ANSYS, Inc. All Rights Reserved.
+              Unauthorized use, distribution or duplication is prohibited.
+              This product is subject to U.S. laws governing export and re-export.
+              For full Legal Notice, see documentation.
+
+Build Time: Jun 16 2025 10:42:46 EDT  Build Id: 10204  
+ 
+Connected License Server List:	<Shared_Web_License_Server>
+
+     --------------------------------------------------------------
+     This is a student version of ANSYS FLUENT. Usage of this product
+     license is limited to the terms and conditions specified in your ANSYS
+     license form, additional terms section.
+     --------------------------------------------------------------
+Host spawning Node 0 on machine "DESKTOP-O8PBIM3" (win64).
+
+-------------------------------------------------------------------------------------------------
+ID    Hostname         Core  O.S.         PID    Vendor                                          
+-------------------------------------------------------------------------------------------------
+n3    DESKTOP-O8PBIM3  4/8  Windows-x64  30044  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n2    DESKTOP-O8PBIM3  3/8  Windows-x64  10140  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n1    DESKTOP-O8PBIM3  2/8  Windows-x64  32136  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n0*   DESKTOP-O8PBIM3  1/8  Windows-x64  2880   11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+host  DESKTOP-O8PBIM3       Windows-x64  16056  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+
+MPI Option Selected: intel
+Selected system interconnect: default
+-------------------------------------------------------------------------------------------------
+
+Cleanup script file is C:\\Users\\Uporabnik\\Documents\\ADUM\\Code\\cleanup-fluent-DESKTOP-O8PBIM3-16056.bat
+
+Graphics driver currently in use: dx11
+
+
+Posting ANSYS Product Improvement Program startup data
+Done.
+
+Reading journal file D:\ADUM\Aoa\boundary_select\flat_aoa_sweep.jou...
+
+> ; ===============================================================
+; AoA Sweep Journal for case: flat
+; ===============================================================
+(ti-menu-load-string "file/read-case D:/ADUM/Aoa/boundary_select/flat.cas.h5")
+file/read-case D:/ADUM/Aoa/boundary_select/flat.cas.h5Fast-loading "D:\Programi\ANSYS Inc\ANSYS Student\v252\fluent\fluent25.2.0\\addons\afd\lib\hdfio.bin"
+Done.
+Multicore SMT processors detected. Processor affinity set!
+
+Reading from DESKTOP-O8PBIM3:"D:/ADUM/Aoa/boundary_select/flat.cas.h5" in NODE0 mode ...
+  Reading mesh ...
+      476492 cells,     1 cell zone  ...
+         476492 polyhedra cells,  zone id: 141
+     2770531 faces,     9 face zones ...
+        2720855 polygonal interior faces,  zone id: 140
+          42289 polygonal wall faces,  zone id: 48
+           2429 polygonal wall faces,  zone id: 47
+            698 polygonal velocity-inlet faces,  zone id: 54
+            236 polygonal pressure-outlet faces,  zone id: 53
+            690 polygonal velocity-inlet faces,  zone id: 52
+            692 polygonal velocity-inlet faces,  zone id: 51
+            239 polygonal velocity-inlet faces,  zone id: 50
+           2403 polygonal symmetry faces,  zone id: 49
+     2182298 nodes,     6 node zones ...
+
+Building...
+     mesh
+	distributing mesh
+		parts....,
+		faces....,
+		nodes....,
+		cells....,
+        bandwidth reduction using Reverse Cuthill-McKee: 118288/7776 = 15.2119
+  Reading boundary layer flags ...
+  Done.
+
+     materials,
+     interface,
+     domains,
+     zones,
+	interior--solid
+	wing
+	solid:1
+	wall
+	outlet
+	wall_z-
+	wall_z_
+	inlet
+	symmetry
+	solid
+     parallel,
+The automatic selection for flux type has changed to Rhie-Chow: momentum based.
+
+Done.
+
+Preparing mesh for display...
+Done.
+#t
+
+
+> (ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")
+report/reference-values/compute/velocity-inlet (inlet wall_z_ wall_z- wall)
+inlet#t
+
+
+> ; ---- Initial report definitions ----
+(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names solid:1 wing")
+solve/report-definitions/add cl lift force-vector 0 0 1 thread-names solid:1 wing#t
+
+
+> (ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")
+solve/report-plots add cl active yes report-defs cl#t
+
+
+> (ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001")
+solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001#t
+
+
+> (ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names solid:1 wing")
+solve/report-definitions/add cd drag force-vector 1 0 0 thread-names solid:1 wing#t
+
+
+> (ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")
+solve/report-plots add cd active yes report-defs cd#t
+
+
+> (ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001")
+solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001#t
+
+
+> 
+adjoint/                parallel/               server/
+define/                 parametric-study/       solve/
+display/                plot/                   surface/
+exit                    preferences/            turbo-setup/
+file/                   print-license-usage     views/
+mesh/                   report/
+
+> ; ---- AoA = -1.0 deg ----
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")
+define/boundary-conditions/zone-type wall_z- velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")
+define/boundary-conditions/zone-type wall_z_ velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")
+define/boundary-conditions/zone-type wall velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+inlet no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z_ no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z- no yes yes no 0 yes no 19.9970 no 0 no -0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cd force-vector 1.000 0 -0.017")
+solve/report-definitions/edit cd force-vector 1.000 0 -0.017#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cl force-vector 0.017 0 1.000")
+solve/report-definitions/edit cl force-vector 0.017 0 1.000#t
+
+
+> (ti-menu-load-string "report/reference-values density 1.225")
+report/reference-values density 1.225#t
+
+
+> (ti-menu-load-string "report/reference-values velocity 20.0")
+report/reference-values velocity 20.0#t
+
+
+> (ti-menu-load-string "report/reference-values area  0.3889")
+report/reference-values area  0.3889#t
+
+
+> (ti-menu-load-string "report/reference-values length 0.4")
+report/reference-values length 0.4#t
+
+
+> (ti-menu-load-string "solve/initialize hyb-initialization")
+solve/initialize hyb-initialization
+Initialize using the hybrid initialization method.
+
+Checking case topology... 
+-This case has both inlets & outlets 
+-Pressure information is not available at the boundaries.
+ Case will be initialized with constant pressure
+
+	iter		scalar-0
+
+	1		1.000000e+00
+	2		3.032968e-04
+	3		3.024593e-05
+	4		4.585308e-06
+	5		4.899651e-07
+	6		7.689227e-08
+	7		8.548882e-09
+	8		1.629604e-09
+	9		4.060195e-10
+	10		1.841821e-10
+
+Hybrid initialization is done.
+#t
+
+
+> (ti-menu-load-string "solve/iterate 20")
+solve/iterate 20
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+     1  1.0000e+00  3.6957e-05  2.8493e-06  4.4579e-05  7.8174e-01  3.9499e-01  0:01:04   19
+     2  4.0802e-01  2.7523e-05  1.1580e-06  3.1695e-05  7.6806e-01  3.9155e-01  0:01:20   18
+     3  3.1831e-01  2.0822e-05  5.8383e-07  2.3456e-05  7.3270e-01  3.8566e-01  0:01:08   17
+     4  2.1205e-01  1.5822e-05  3.4258e-07  1.7229e-05  6.6499e-01  3.7544e-01  0:00:58   16
+     5  1.5112e-01  1.2020e-05  2.1916e-07  1.2634e-05  4.2764e-01  3.5759e-01  0:00:49   15
+     6  1.1916e-01  9.1446e-06  1.7498e-07  9.3665e-06  1.7490e-01  3.2683e-01  0:00:44   14
+     7  1.0274e-01  6.9673e-06  1.6016e-07  7.0240e-06  6.6511e-02  2.7859e-01  0:00:38   13
+     8  8.8341e-02  5.3256e-06  1.4620e-07  5.3054e-06  3.0733e-02  2.1123e-01  0:00:31   12
+     9  7.3920e-02  4.0840e-06  1.2962e-07  4.0229e-06  2.2235e-02  1.3750e-01  0:00:26   11
+    10  6.0704e-02  3.1374e-06  1.1216e-07  3.0594e-06  1.9727e-02  7.8555e-02  0:00:22   10
+    11  4.9490e-02  2.4135e-06  9.7305e-08  2.3352e-06  1.5525e-02  4.2064e-02  0:00:19    9
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    12  4.0223e-02  1.8597e-06  8.4824e-08  1.7894e-06  1.2159e-02  2.2818e-02  0:00:16    8
+    13  3.2512e-02  1.4384e-06  7.5223e-08  1.3762e-06  9.8799e-03  1.2980e-02  0:00:14    7
+    14  2.6167e-02  1.1182e-06  6.8481e-08  1.0632e-06  8.3575e-03  7.8711e-03  0:00:15    6
+    15  2.1070e-02  8.7361e-07  6.3874e-08  8.2660e-07  7.2666e-03  5.0845e-03  0:00:16    5
+    16  1.7023e-02  6.8629e-07  6.1001e-08  6.4756e-07  6.4433e-03  3.4701e-03  0:00:12    4
+    17  1.3802e-02  5.4317e-07  5.9825e-08  5.1228e-07  5.7278e-03  2.4761e-03  0:00:08    3
+    18  1.1264e-02  4.3441e-07  6.0102e-08  4.1030e-07  5.0959e-03  1.8306e-03  0:00:06    2
+    19  9.2923e-03  3.5120e-07  6.1388e-08  3.3353e-07  4.5454e-03  1.3909e-03  0:00:03    1
+    20  7.7654e-03  2.8710e-07  6.3285e-08  2.7587e-07  4.0692e-03  1.0801e-03  0:00:00    0
+#t
+
+
+> (ti-menu-load-string "report/forces/wall-forces yes 1.000 0 -0.017 yes D:/ADUM/Aoa/boundary_select/Data1/cd_flat_aoa_-1.frp")
+report/forces/wall-forces yes 1.000 0 -0.017 yes D:/ADUM/Aoa/boundary_select/Data1/cd_flat_aoa_-1.frp#t
+
+
+> (ti-menu-load-string "report/forces/wall-forces yes 0.017 0 1.000 yes D:/ADUM/Aoa/boundary_select/Data1/cl_flat_aoa_-1.frp")
+report/forces/wall-forces yes 0.017 0 1.000 yes D:/ADUM/Aoa/boundary_select/Data1/cl_flat_aoa_-1.frp#t
+
+
+> 
+adjoint/                parallel/               server/
+define/                 parametric-study/       solve/
+display/                plot/                   surface/
+exit                    preferences/            turbo-setup/
+file/                   print-license-usage     views/
+mesh/                   report/
+
+> ; ---- AoA = 0.0 deg ----
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")
+define/boundary-conditions/zone-type wall_z- velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")
+define/boundary-conditions/zone-type wall_z_ velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")
+define/boundary-conditions/zone-type wall velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+inlet no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z_ no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z- no yes yes no 0 yes no 20.0000 no 0 no 0.0000 no no yes 5 10#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cd force-vector 1.000 0 0.000")
+solve/report-definitions/edit cd force-vector 1.000 0 0.000#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cl force-vector -0.000 0 1.000")
+solve/report-definitions/edit cl force-vector -0.000 0 1.000#t
+
+
+> (ti-menu-load-string "report/reference-values density 1.225")
+report/reference-values density 1.225#t
+
+
+> (ti-menu-load-string "report/reference-values velocity 20.0")
+report/reference-values velocity 20.0#t
+
+
+> (ti-menu-load-string "report/reference-values area  0.3889")
+report/reference-values area  0.3889#t
+
+
+> (ti-menu-load-string "report/reference-values length 0.4")
+report/reference-values length 0.4#t
+
+
+> (ti-menu-load-string "solve/initialize hyb-initialization")
+solve/initialize hyb-initialization#t
+
+
+> (ti-menu-load-string "solve/iterate 20")
+solve/iterate 20
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    20  7.7654e-03  2.8710e-07  6.3285e-08  2.7587e-07  4.0692e-03  1.0801e-03  0:00:54   20
+    21  2.1838e+00  6.5676e-07  6.5564e-08  4.9861e-05  4.4740e-02  2.4307e-02  0:01:33   19
+    22  3.8896e+01  2.5239e-05  4.4629e-06  5.7788e-05  1.0774e-02  8.9278e-03  0:01:46   18
+    23  3.7823e+01  1.5923e-04  1.0039e-04  1.1215e-03  5.0963e-03  3.9934e-03  0:01:26   17
+    24  1.3397e+01  6.5631e-05  5.6348e-05  2.6155e-04  3.5072e-03  2.1997e-03  0:01:11   16
+    25  4.5217e+00  5.8157e-05  3.7179e-05  1.0563e-04  2.8039e-03  1.3499e-03  0:00:59   15
+    26  2.5236e+00  3.3208e-05  1.4366e-05  6.0653e-05  2.3871e-03  9.0273e-04  0:00:49   14
+    27  1.9441e+00  2.2535e-05  8.7587e-06  4.4059e-05  2.1000e-03  6.4600e-04  0:00:48   13
+    28  1.4894e+00  1.9090e-05  6.9684e-06  3.5553e-05  1.8812e-03  4.8532e-04  0:00:39   12
+    29  1.0341e+00  1.7855e-05  6.1637e-06  2.8941e-05  1.7024e-03  3.7771e-04  0:00:33   11
+    30  6.8955e-01  1.6359e-05  6.0585e-06  2.4355e-05  1.5517e-03  3.0156e-04  0:00:27   10
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    31  4.9242e-01  1.4752e-05  6.0058e-06  2.1578e-05  1.4211e-03  2.4549e-04  0:00:26    9
+    32  3.7926e-01  1.3421e-05  5.9315e-06  1.9534e-05  1.3077e-03  2.0400e-04  0:00:22    8
+    33  3.0344e-01  1.2465e-05  5.8756e-06  1.7652e-05  1.2063e-03  1.7226e-04  0:00:20    7
+    34  2.5280e-01  1.1853e-05  5.7777e-06  1.6007e-05  1.1141e-03  1.4714e-04  0:00:16    6
+    35  2.2126e-01  1.1263e-05  5.6387e-06  1.4666e-05  1.0314e-03  1.2695e-04  0:00:14    5
+    36  1.9939e-01  1.0566e-05  5.4631e-06  1.3653e-05  9.5600e-04  1.1054e-04  0:00:11    4
+    37  1.8865e-01  9.8770e-06  5.2542e-06  1.2889e-05  8.8751e-04  9.7047e-05  0:00:08    3
+    38  1.6520e-01  9.3064e-06  5.0639e-06  1.2105e-05  8.2501e-04  8.5800e-05  0:00:05    2
+    39  1.5417e-01  8.7096e-06  4.8026e-06  1.1369e-05  7.6680e-04  7.6350e-05  0:00:02    1
+    40  1.3739e-01  8.1295e-06  4.5153e-06  1.0631e-05  7.1403e-04  6.8284e-05  0:00:00    0
+#t
+
+
+> (ti-menu-load-string "report/forces/wall-forces yes 1.000 0 0.000 yes D:/ADUM/Aoa/boundary_select/Data1/cd_flat_aoa_0.frp")
+report/forces/wall-forces yes 1.000 0 0.000 yes D:/ADUM/Aoa/boundary_select/Data1/cd_flat_aoa_0.frp#t
+
+
+> (ti-menu-load-string "report/forces/wall-forces yes -0.000 0 1.000 yes D:/ADUM/Aoa/boundary_select/Data1/cl_flat_aoa_0.frp")
+report/forces/wall-forces yes -0.000 0 1.000 yes D:/ADUM/Aoa/boundary_select/Data1/cl_flat_aoa_0.frp#t
+
+
+> 
+adjoint/                parallel/               server/
+define/                 parametric-study/       solve/
+display/                plot/                   surface/
+exit                    preferences/            turbo-setup/
+file/                   print-license-usage     views/
+mesh/                   report/
+
+> ; ---- AoA = 1.0 deg ----
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")
+define/boundary-conditions/zone-type wall_z- velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")
+define/boundary-conditions/zone-type wall_z_ velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")
+define/boundary-conditions/zone-type wall velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+inlet no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z_ no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z- no yes yes no 0 yes no 19.9970 no 0 no 0.3490 no no yes 5 10#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cd force-vector 1.000 0 0.017")
+solve/report-definitions/edit cd force-vector 1.000 0 0.017#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cl force-vector -0.017 0 1.000")
+solve/report-definitions/edit cl force-vector -0.017 0 1.000#t
+
+
+> (ti-menu-load-string "report/reference-values density 1.225")
+report/reference-values density 1.225#t
+
+
+> (ti-menu-load-string "report/reference-values velocity 20.0")
+report/reference-values velocity 20.0#t
+
+
+> (ti-menu-load-string "report/reference-values area  0.3889")
+report/reference-values area  0.3889#t
+
+
+> (ti-menu-load-string "report/reference-values length 0.4")
+report/reference-values length 0.4#t
+
+
+> (ti-menu-load-string "solve/initialize hyb-initialization")
+solve/initialize hyb-initialization#t
+
+
+> (ti-menu-load-string "solve/iterate 20")
+solve/iterate 20
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    40  1.3739e-01  8.1295e-06  4.5153e-06  1.0631e-05  7.1403e-04  6.8284e-05  0:00:48   20
+    41  1.6441e+00  7.9224e-06  4.2145e-06  5.7156e-05  3.2468e-02  3.4204e-02  0:01:05   19
+    42  3.8584e+01  3.0189e-05  8.0438e-06  6.6191e-05  2.3327e-02  2.2942e-02  0:00:55   18
+    43  3.7606e+01  1.5734e-04  1.0049e-04  1.1222e-03  1.6722e-02  1.4556e-02  0:00:47   17
+    44  1.3459e+01  6.6785e-05  5.7069e-05  2.6300e-04  3.1362e-02  7.0514e-03  0:00:41   16
+    45  4.6070e+00  5.8558e-05  3.7506e-05  1.0654e-04  2.9720e-02  2.3010e-03  0:00:35   15
+    46  2.5583e+00  3.3883e-05  1.4998e-05  6.3448e-05  1.5452e-02  1.0436e-03  0:00:31   14
+    47  1.9757e+00  2.3202e-05  9.6659e-06  4.7547e-05  7.6435e-03  5.7510e-04  0:00:28   13
+    48  1.5215e+00  1.8784e-05  8.0109e-06  3.8790e-05  3.9362e-03  3.7266e-04  0:00:26   12
+    49  1.0538e+00  1.7508e-05  7.1977e-06  3.1918e-05  2.2277e-03  2.7008e-04  0:00:24   11
+    50  7.1582e-01  1.6097e-05  6.8473e-06  2.7036e-05  1.4250e-03  2.0967e-04  0:00:22   10
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    51  5.1658e-01  1.4420e-05  6.7001e-06  2.3827e-05  1.0247e-03  1.6903e-04  0:00:28    9
+    52  3.9578e-01  1.2921e-05  6.5531e-06  2.1430e-05  8.0613e-04  1.3915e-04  0:00:24    8
+    53  3.1678e-01  1.1861e-05  6.2736e-06  1.9243e-05  6.7266e-04  1.1616e-04  0:00:20    7
+    54  2.6677e-01  1.1233e-05  5.9179e-06  1.7348e-05  5.8222e-04  9.7959e-05  0:00:18    6
+    55  2.3144e-01  1.0668e-05  5.5702e-06  1.5731e-05  5.1732e-04  8.3381e-05  0:00:14    5
+    56  2.0676e-01  1.0016e-05  5.2412e-06  1.4407e-05  4.6616e-04  7.1580e-05  0:00:10    4
+    57  1.9565e-01  9.3740e-06  4.9162e-06  1.3346e-05  4.2266e-04  6.1859e-05  0:00:08    3
+    58  1.6994e-01  8.8287e-06  4.6784e-06  1.2297e-05  3.8531e-04  5.3926e-05  0:00:05    2
+    59  1.5609e-01  8.2555e-06  4.4239e-06  1.1344e-05  3.5281e-04  4.7290e-05  0:00:02    1
+    60  1.4334e-01  7.7038e-06  4.1902e-06  1.0456e-05  3.2440e-04  4.1698e-05  0:00:00    0
+#t
+
+
+> (ti-menu-load-string "report/forces/wall-forces yes 1.000 0 0.017 yes D:/ADUM/Aoa/boundary_select/Data1/cd_flat_aoa_1.frp")
+report/forces/wall-forces yes 1.000 0 0.017 yes D:/ADUM/Aoa/boundary_select/Data1/cd_flat_aoa_1.frp#t
+
+
+> (ti-menu-load-string "report/forces/wall-forces yes -0.017 0 1.000 yes D:/ADUM/Aoa/boundary_select/Data1/cl_flat_aoa_1.frp")
+report/forces/wall-forces yes -0.017 0 1.000 yes D:/ADUM/Aoa/boundary_select/Data1/cl_flat_aoa_1.frp#t
+
+
+> 
+adjoint/                parallel/               server/
+define/                 parametric-study/       solve/
+display/                plot/                   surface/
+exit                    preferences/            turbo-setup/
+file/                   print-license-usage     views/
+mesh/                   report/
+
+> (ti-menu-load-string "file/write-case-data D:/ADUM/Aoa/boundary_select/flat")
+file/write-case-data D:/ADUM/Aoa/boundary_select/flat#t
+
+
+> (exit)
+Auto-Transcript Stop Time:  17:43:00, 23 Nov 2025 Central Europe Standard Time 
+Total Transcript Time: 4 Minute 42 Second.
