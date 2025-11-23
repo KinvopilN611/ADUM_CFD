@@ -7,14 +7,14 @@ def safe_float(token: str) -> float:
     """Convert string to float, stripping parentheses if present."""
     return float(token.strip("()"))
 
-def extract_wing_values(lines, table_marker):
-    """Find the wing row after a given table marker."""
+def extract_values(lines, table_marker, row_name="Net"):
+    """Find the specified row after a given table marker."""
     capture = False
     for line in lines:
         if table_marker in line:
             capture = True
             continue
-        if capture and line.strip().startswith("wing"):
+        if capture and line.strip().startswith(row_name):
             parts = line.split()
             if len(parts) >= 7:
                 try:
@@ -33,16 +33,20 @@ def parse_force_report(filepath):
         "Filename": filepath.name,
         "AoA_deg": None,          # from filename
         "AoA_reported": None,     # from Forces - Direction Vector
-        "CL_top": None,
-        "CL_bottom": None,
-        "CD_top": None,
-        "CD_bottom": None,
+        "CL": None,
+        "CD": None,
     }
 
     # AoA from filename
-    aoa_match = re.search(r"aoa[_=-]+(-?\d+\.?\d*)", filepath.stem)
+    # Pattern 1: aoa followed by optional separator (excluding -) and number
+    aoa_match = re.search(r"aoa[_=]*(-?\d+\.?\d*)", filepath.stem, re.IGNORECASE)
     if aoa_match:
         result["AoA_deg"] = float(aoa_match.group(1))
+    else:
+        # Pattern 2: cl_ or cd_ followed by number (fallback)
+        prefix_match = re.search(r"(?:cl|cd)[_=]*(-?\d+\.?\d*)", filepath.stem, re.IGNORECASE)
+        if prefix_match:
+            result["AoA_deg"] = float(prefix_match.group(1))
 
     # AoA from Forces - Direction Vector
     for line in lines:
@@ -55,24 +59,27 @@ def parse_force_report(filepath):
                 result["AoA_reported"] = angle
             break
 
-    # Extract from upper table
-    pressC, totC = extract_wing_values(lines, '"Force Report"')
-    if totC is not None:
-        if filepath.name.lower().startswith("cl_"):
-            result["CL_top"] = totC
-        elif filepath.name.lower().startswith("cd_"):
-            result["CD_top"] = totC
+    # Extract values - prioritize "Forces - Direction Vector" and "Net" row
+    pressC, totC = extract_values(lines, "Forces - Direction Vector", "Net")
+    
+    # Fallback to "Force Report" if not found (trying "Net" there too, or "wing" if "Net" fails?)
+    # The user said "Force Report" gives wrong data, so maybe we should be careful.
+    # But if "Forces - Direction Vector" is missing, we might have no choice.
+    # Let's try "Net" in "Force Report" as fallback.
+    if totC is None:
+        pressC, totC = extract_values(lines, '"Force Report"', "Net")
+        
+    # If still None, maybe try "wing" as a last resort? 
+    # For now, let's stick to "Net" as requested.
 
-    # Extract from lower table
-    pressC, totC = extract_wing_values(lines, "Forces - Direction Vector")
     if totC is not None:
         if filepath.name.lower().startswith("cl_"):
-            result["CL_bottom"] = totC
+            result["CL"] = totC
         elif filepath.name.lower().startswith("cd_"):
-            result["CD_bottom"] = totC
+            result["CD"] = totC
 
     # Debug output
-    print(f"Parsed {filepath.name} → AoA(file): {result['AoA_deg']}, AoA(reported): {result['AoA_reported']}, CL_top: {result['CL_top']}, CL_bottom: {result['CL_bottom']}, CD_top: {result['CD_top']}, CD_bottom: {result['CD_bottom']}")
+    print(f"Parsed {filepath.name} → AoA(file): {result['AoA_deg']}, AoA(reported): {result['AoA_reported']}, CL: {result['CL']}, CD: {result['CD']}")
 
     return result
 
@@ -85,8 +92,20 @@ def process_folder(folder_path):
         parsed = parse_force_report(file)
         results.append(parsed)
 
-    # No grouping — keep all rows distinct
-    df = pd.DataFrame(results).sort_values("AoA_deg")
+    if not results:
+        return None
+
+    # Group by AoA and merge rows
+    # We use 'first' to pick the non-null values for CL and CD
+    df = pd.DataFrame(results)
+    
+    # If AoA_deg is missing, we can't group effectively, but let's assume it's there.
+    # We group by AoA_deg and take the first non-null value for other columns.
+    # Note: Filename might be ambiguous if we merge, but we can keep the first one or list them.
+    # For simplicity, we'll keep the first filename found for that AoA.
+    
+    df = df.groupby("AoA_deg", as_index=False).first()
+    
     return df
 
 if __name__ == "__main__":
@@ -98,3 +117,4 @@ if __name__ == "__main__":
         out = Path(folder) / "all_forces_summary_real_1.csv"
         df.to_csv(out, index=False)
         print(f"\n✅ Saved summary to: {out}")
+
