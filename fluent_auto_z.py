@@ -16,11 +16,11 @@ CASES_DIR = Path(r"D:\ADUM\Aoa\23_11_2025")
 OUTPUT_DIR = Path(r"D:\ADUM\Aoa\23_11_2025\data")
 JOURNAL_DIR = Path(r"D:\ADUM\Aoa\23_11_2025\journal")
 
-MIN_AOA = -1
-MAX_AOA = 1
-N_ANGLES = 3
+MIN_AOA = -5
+MAX_AOA = 25
+N_ANGLES = 31
 VELOCITY = 20.0
-ITERATIONS = 20
+ITERATIONS = 150
 N_CORES = 4
 # ============================================================
 
@@ -52,10 +52,11 @@ def generate_multi_aoa_journal(case_path):
         "; ---- Initial report definitions ----",
         '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 wing")',
         '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
-        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001")',
+        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")',
         '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names fluid:1 wing")',
         '(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")',
-        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001")',
+        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")',
+        '(ti-menu-load-string "solve/monitors/residual convergence-criteria 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")',
         ""
     ]
 
@@ -70,6 +71,7 @@ def generate_multi_aoa_journal(case_path):
 
         cd_file = OUTPUT_DIR / f"cd_{case_name}_{label}.frp"
         cl_file = OUTPUT_DIR / f"cl_{case_name}_{label}.frp"
+        yplus_file = OUTPUT_DIR / f"yplus_{case_name}_{label}.frp"
         if aoa > 5:
             lines += [
                 f"; ---- AoA = {aoa:.1f} deg ----",
@@ -84,7 +86,7 @@ def generate_multi_aoa_journal(case_path):
                 f'(ti-menu-load-string "solve/report-definitions/edit cl force-vector {-report_sin:.3f} 0 {report_cos:.3f}")',
                 f'(ti-menu-load-string "report/reference-values density 1.225")',
                 f'(ti-menu-load-string "report/reference-values velocity 20.0")',
-                f'(ti-menu-load-string "report/reference-values area  0.3889")',
+                f'(ti-menu-load-string "report/reference-values area  0.3877491")',
                 f'(ti-menu-load-string "report/reference-values length 0.4")',
                 f'(ti-menu-load-string "solve/initialize hyb-initialization")',
                 f'(ti-menu-load-string "solve/iterate {ITERATIONS}")',
@@ -106,7 +108,7 @@ def generate_multi_aoa_journal(case_path):
                     f'(ti-menu-load-string "solve/report-definitions/edit cl force-vector {-report_sin:.3f} 0 {report_cos:.3f}")',
                     f'(ti-menu-load-string "report/reference-values density 1.225")',
                     f'(ti-menu-load-string "report/reference-values velocity 20.0")',
-                    f'(ti-menu-load-string "report/reference-values area  0.3889")',
+                    f'(ti-menu-load-string "report/reference-values area  0.3877491")',
                     f'(ti-menu-load-string "report/reference-values length 0.4")',
                     f'(ti-menu-load-string "solve/initialize hyb-initialization")',
                     f'(ti-menu-load-string "solve/iterate {ITERATIONS}")',
@@ -128,7 +130,7 @@ def generate_multi_aoa_journal(case_path):
                 f'(ti-menu-load-string "solve/report-definitions/edit cl force-vector {-report_sin:.3f} 0 {report_cos:.3f}")',
                 f'(ti-menu-load-string "report/reference-values density 1.225")',
                 f'(ti-menu-load-string "report/reference-values velocity 20.0")',
-                f'(ti-menu-load-string "report/reference-values area  0.3889")',
+                f'(ti-menu-load-string "report/reference-values area  0.3877491")',
                 f'(ti-menu-load-string "report/reference-values length 0.4")',
                 f'(ti-menu-load-string "solve/initialize hyb-initialization")',
                 f'(ti-menu-load-string "solve/iterate {ITERATIONS}")',
@@ -136,8 +138,9 @@ def generate_multi_aoa_journal(case_path):
                 f'(ti-menu-load-string "report/forces/wall-forces yes {-report_sin:.3f} 0 {report_cos:.3f} yes {cl_file.as_posix()}")',
                 ""
             ]
-            
-    lines.append(f'(ti-menu-load-string "file/write-case-data {(case_path.parent / case_name).as_posix()}")')
+
+    lines.append(f'(ti-menu-load-string "report/surface-integrals area-weighted-avg fluid:1 wing y-plus yes {yplus_file.as_posix()}")')
+    lines.append(f'(ti-menu-load-string "file/write-data {(case_path.parent / case_name).as_posix()}")')
     lines.append("(exit)")
 
     journal_path.write_text("\n".join(lines))
