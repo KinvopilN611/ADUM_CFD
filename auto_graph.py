@@ -65,6 +65,9 @@ class AutoGraphApp:
         self.notebook.add(self.tab_richardson, text="Richardson Extrapolation")
         self.setup_richardson_ui(self.tab_richardson)
         
+        # Hover Annotation
+        self.annots = {} # ax -> annotation
+
     def setup_polars_ui(self, parent):
         # Main Layout
         main_frame = ttk.Frame(parent)
@@ -120,6 +123,10 @@ class AutoGraphApp:
         toolbar = NavigationToolbar2Tk(self.canvas, plot_frame)
         toolbar.update()
         self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        
+        # Connect Events
+        self.canvas.mpl_connect("motion_notify_event", self.on_hover)
+        self.canvas.mpl_connect("scroll_event", self.on_scroll)
 
     def setup_richardson_ui(self, parent):
         # Layout: Left Input, Right Plots
@@ -266,10 +273,6 @@ class AutoGraphApp:
         
         # Fit curve for visualization
         h_fit = np.linspace(0, r**2, 50)
-        # Simple polynomial fit just for visual guide connecting to zero?
-        # Or use the actual Richardson curve: f(h) = f_exact + C * h^p
-        # C = (f1 - f_exact) / (1^p) = f1 - f_exact
-        # p is calculated
         try:
             p = math.log((f3 - f2) / (f2 - f1)) / math.log(r)
             C = f1 - f_exact
@@ -285,7 +288,64 @@ class AutoGraphApp:
         self.rich_ax.grid(True)
         self.rich_canvas.draw()
 
-    # --- Existing Methods (add_files, remove_files, etc.) ---
+    # --- Event Handlers ---
+    def on_scroll(self, event):
+        if event.inaxes:
+            ax = event.inaxes
+            scale = 1.1 if event.button == 'up' else 0.9
+            
+            xlim = ax.get_xlim()
+            ylim = ax.get_ylim()
+            
+            xcenter = (xlim[0] + xlim[1]) / 2
+            ycenter = (ylim[0] + ylim[1]) / 2
+            
+            new_width = (xlim[1] - xlim[0]) * scale
+            new_height = (ylim[1] - ylim[0]) * scale
+            
+            ax.set_xlim([xcenter - new_width/2, xcenter + new_width/2])
+            ax.set_ylim([ycenter - new_height/2, ycenter + new_height/2])
+            
+            self.canvas.draw_idle()
+
+    def on_hover(self, event):
+        if event.inaxes:
+            ax = event.inaxes
+            
+            # Initialize annotation for this axis if not exists
+            if ax not in self.annots:
+                self.annots[ax] = ax.annotate("", xy=(0,0), xytext=(20,20), textcoords="offset points",
+                                             bbox=dict(boxstyle="round", fc="w"),
+                                             arrowprops=dict(arrowstyle="->"))
+                self.annots[ax].set_visible(False)
+            
+            annot = self.annots[ax]
+            found = False
+            
+            for line in ax.get_lines():
+                # Skip lines without labels or internal lines (like axvline)
+                if not line.get_label() or line.get_label().startswith("_"):
+                    continue
+                    
+                if line.contains(event)[0]:
+                    xdata, ydata = line.get_data()
+                    # Find closest point
+                    dist = np.sqrt((xdata - event.xdata)**2 + (ydata - event.ydata)**2)
+                    idx = np.argmin(dist)
+                    
+                    annot.xy = (xdata[idx], ydata[idx])
+                    text = f"{line.get_label()}\nX: {xdata[idx]:.4f}\nY: {ydata[idx]:.4f}"
+                    annot.set_text(text)
+                    annot.set_visible(True)
+                    self.canvas.draw_idle()
+                    found = True
+                    break
+            
+            if not found and annot.get_visible():
+                annot.set_visible(False)
+                self.canvas.draw_idle()
+
+    # --- Existing Methods ---
     def add_files(self):
         filenames = filedialog.askopenfilenames(
             title="Select Data Files",
@@ -342,6 +402,9 @@ class AutoGraphApp:
         self.ax2.clear()
         self.ax3.clear()
         self.ax4.clear()
+        
+        # Clear annotations cache since axes are cleared
+        self.annots.clear()
         
         # Set Labels
         self.ax1.set_title("Lift Curve ($C_L$ vs AoA)")
