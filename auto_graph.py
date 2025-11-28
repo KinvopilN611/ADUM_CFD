@@ -9,6 +9,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 import sys
 import os
+import math
 
 # Add current directory to path to allow imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -42,7 +43,7 @@ except ImportError:
 class AutoGraphApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Auto Graph - Multi-Data Plotter")
+        self.root.title("Auto Graph - Multi-Data Plotter & Analysis")
         self.root.geometry("1400x900")
         
         self.loaded_data = {} # Path -> DataFrame
@@ -50,11 +51,23 @@ class AutoGraphApp:
         
         self.show_stall_var = tk.BooleanVar(value=False)
 
-        self.setup_ui()
+        # Notebook (Tabs)
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill=tk.BOTH, expand=True)
         
-    def setup_ui(self):
+        # Tab 1: Polar Plots
+        self.tab_polars = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_polars, text="Aerodynamic Polars")
+        self.setup_polars_ui(self.tab_polars)
+        
+        # Tab 2: Richardson Extrapolation
+        self.tab_richardson = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_richardson, text="Richardson Extrapolation")
+        self.setup_richardson_ui(self.tab_richardson)
+        
+    def setup_polars_ui(self, parent):
         # Main Layout
-        main_frame = ttk.Frame(self.root)
+        main_frame = ttk.Frame(parent)
         main_frame.pack(fill=tk.BOTH, expand=True)
         
         # Sidebar
@@ -108,6 +121,171 @@ class AutoGraphApp:
         toolbar.update()
         self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
+    def setup_richardson_ui(self, parent):
+        # Layout: Left Input, Right Plots
+        main_frame = ttk.Frame(parent, padding=20)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Left Column: Inputs
+        input_frame = ttk.LabelFrame(main_frame, text="Grid Convergence Inputs", padding=15)
+        input_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 20))
+        
+        # Inputs
+        self.rich_vars = {
+            "f1": tk.DoubleVar(value=0.0), # Fine
+            "f2": tk.DoubleVar(value=0.0), # Medium
+            "f3": tk.DoubleVar(value=0.0), # Coarse
+            "r": tk.DoubleVar(value=2.0)   # Refinement Ratio
+        }
+        
+        labels = [
+            ("Fine Grid Value (f1)", "f1"),
+            ("Medium Grid Value (f2)", "f2"),
+            ("Coarse Grid Value (f3)", "f3"),
+            ("Refinement Ratio (r)", "r")
+        ]
+        
+        for i, (text, key) in enumerate(labels):
+            ttk.Label(input_frame, text=text).grid(row=i, column=0, sticky="w", pady=5)
+            ttk.Entry(input_frame, textvariable=self.rich_vars[key], width=15).grid(row=i, column=1, sticky="e", pady=5)
+            
+        ttk.Button(input_frame, text="Calculate", command=self.calc_richardson).grid(row=len(labels), column=0, columnspan=2, pady=20, sticky="ew")
+        
+        # Results Text
+        ttk.Label(input_frame, text="Results", font=("Segoe UI", 12, "bold")).grid(row=len(labels)+1, column=0, sticky="w", pady=(10, 5))
+        self.rich_res_text = tk.Text(input_frame, height=15, width=40, font=("Consolas", 10), state='disabled', bg="#f0f0f0")
+        self.rich_res_text.grid(row=len(labels)+2, column=0, columnspan=2, sticky="nsew")
+        
+        # Right Column: Plot
+        plot_frame = ttk.Frame(main_frame)
+        plot_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+        
+        self.rich_fig = Figure(figsize=(6, 5), dpi=100)
+        self.rich_ax = self.rich_fig.add_subplot(111)
+        
+        self.rich_canvas = FigureCanvasTkAgg(self.rich_fig, master=plot_frame)
+        self.rich_canvas.draw()
+        self.rich_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        
+        toolbar = NavigationToolbar2Tk(self.rich_canvas, plot_frame)
+        toolbar.update()
+        self.rich_canvas.get_tk_widget().pack(fill=tk.X)
+
+    def calc_richardson(self):
+        try:
+            f1 = self.rich_vars["f1"].get()
+            f2 = self.rich_vars["f2"].get()
+            f3 = self.rich_vars["f3"].get()
+            r = self.rich_vars["r"].get()
+            
+            if r <= 1.0:
+                messagebox.showerror("Error", "Refinement ratio must be > 1.0")
+                return
+
+            # Check convergence
+            epsilon_21 = f2 - f1
+            epsilon_32 = f3 - f2
+            
+            if epsilon_21 == 0:
+                 messagebox.showinfo("Info", "Grid converged (f1 == f2).")
+                 return
+
+            R = epsilon_21 / epsilon_32
+            
+            res_str = f"--- Convergence Check ---\n"
+            res_str += f"Diff (Med-Fine): {epsilon_21:.6e}\n"
+            res_str += f"Diff (Crs-Med):  {epsilon_32:.6e}\n"
+            res_str += f"Ratio R: {R:.4f}\n\n"
+            
+            p = 0.0
+            f_exact = 0.0
+            gci_21 = 0.0
+            
+            if 0 < R < 1:
+                res_str += "Status: MONOTONIC CONVERGENCE\n"
+                
+                # Order of Convergence
+                p = math.log(epsilon_32 / epsilon_21) / math.log(r)
+                res_str += f"Order of Convergence (p): {p:.4f}\n"
+                
+                # Extrapolated Value
+                f_exact = f1 + (f1 - f2) / (r**p - 1)
+                res_str += f"Extrapolated Value: {f_exact:.6f}\n"
+                
+                # GCI
+                Fs = 1.25
+                gci_21 = Fs * abs((f1 - f2)/f1) / (r**p - 1) * 100
+                gci_32 = Fs * abs((f2 - f3)/f2) / (r**p - 1) * 100
+                
+                res_str += f"GCI (Fine-Med): {gci_21:.4f}%\n"
+                res_str += f"GCI (Med-Crs):  {gci_32:.4f}%\n"
+                
+                # Asymptotic Range Check
+                async_check = gci_32 / (gci_21 * r**p)
+                res_str += f"Asymptotic Check: {async_check:.4f} (Target ~1.0)\n"
+                
+                # Plot
+                self.plot_richardson(f1, f2, f3, f_exact, r)
+                
+            elif R < 0:
+                res_str += "Status: OSCILLATORY CONVERGENCE\n"
+                res_str += "Cannot calculate standard GCI/p.\n"
+                self.rich_ax.clear()
+                self.rich_ax.plot([1, 2, 3], [f1, f2, f3], 'o-')
+                self.rich_ax.set_title("Oscillatory Convergence")
+                self.rich_canvas.draw()
+                
+            else:
+                res_str += "Status: DIVERGENCE (R > 1)\n"
+                self.rich_ax.clear()
+                self.rich_ax.plot([1, 2, 3], [f1, f2, f3], 'o-')
+                self.rich_ax.set_title("Divergence")
+                self.rich_canvas.draw()
+            
+            self.rich_res_text.configure(state='normal')
+            self.rich_res_text.delete(1.0, tk.END)
+            self.rich_res_text.insert(tk.END, res_str)
+            self.rich_res_text.configure(state='disabled')
+            
+        except Exception as e:
+            messagebox.showerror("Calculation Error", str(e))
+
+    def plot_richardson(self, f1, f2, f3, f_exact, r):
+        self.rich_ax.clear()
+        
+        # X-axis: Normalized Grid Spacing (h)
+        # Fine = 1, Med = r, Coarse = r^2
+        h = np.array([1.0, r, r**2])
+        vals = np.array([f1, f2, f3])
+        
+        # Plot data points
+        self.rich_ax.plot(h, vals, 'bo-', label="Grid Results")
+        
+        # Plot extrapolated
+        self.rich_ax.plot([0], [f_exact], 'rs', markersize=8, label="Extrapolated (h=0)")
+        
+        # Fit curve for visualization
+        h_fit = np.linspace(0, r**2, 50)
+        # Simple polynomial fit just for visual guide connecting to zero?
+        # Or use the actual Richardson curve: f(h) = f_exact + C * h^p
+        # C = (f1 - f_exact) / (1^p) = f1 - f_exact
+        # p is calculated
+        try:
+            p = math.log((f3 - f2) / (f2 - f1)) / math.log(r)
+            C = f1 - f_exact
+            f_fit = f_exact + C * (h_fit ** p)
+            self.rich_ax.plot(h_fit, f_fit, 'g--', alpha=0.5, label="Richardson Curve")
+        except:
+            pass
+
+        self.rich_ax.set_xlabel("Normalized Grid Spacing (h)")
+        self.rich_ax.set_ylabel("Value")
+        self.rich_ax.set_title("Richardson Extrapolation")
+        self.rich_ax.legend()
+        self.rich_ax.grid(True)
+        self.rich_canvas.draw()
+
+    # --- Existing Methods (add_files, remove_files, etc.) ---
     def add_files(self):
         filenames = filedialog.askopenfilenames(
             title="Select Data Files",
