@@ -5,6 +5,8 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
     """Generates a Fluent journal for Velocity Sweep."""
     case_path = Path(case_path)
     case_name = case_path.stem
+    if case_name.endswith('.cas'):
+        case_name = case_name[:-4]
     output_dir = Path(output_dir)
     journal_dir = Path(journal_dir)
     
@@ -74,6 +76,8 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
     """Generates a Fluent journal for AoA Sweep."""
     case_path = Path(case_path)
     case_name = case_path.stem
+    if case_name.endswith('.cas'):
+        case_name = case_name[:-4]
     output_dir = Path(output_dir)
     journal_dir = Path(journal_dir)
     

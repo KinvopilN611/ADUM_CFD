@@ -4,8 +4,7 @@ import os
 import sys
 import pandas as pd
 from pathlib import Path
-import tkinter as tk
-from tkinter import filedialog
+from gui_utils import pick_file, pick_folder
 
 # Add parent directory to path to allow imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,34 +13,6 @@ from journaling.journal_generator import generate_aoa_journal, generate_vs_journ
 from automation.fluent_runner import run_fluent
 from extraction.data_extractor import process_folder, run_stall_detection, parse_force_report
 from visualization.plotter import plot_aoa_sweep, plot_velocity_sweep
-
-# Page Config
-st.set_page_config(page_title="Fluent Automation", layout="wide")
-
-# Helper functions for file picking
-def pick_file(title="Select File", filetypes=(("All files", "*.*"),)):
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        root.wm_attributes('-topmost', 1)
-        file_path = filedialog.askopenfilename(title=title, filetypes=filetypes)
-        root.destroy()
-        return file_path
-    except Exception as e:
-        st.error(f"Error selecting file: {e}")
-        return None
-
-def pick_folder(title="Select Folder"):
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        root.wm_attributes('-topmost', 1)
-        folder_path = filedialog.askdirectory(title=title)
-        root.destroy()
-        return folder_path
-    except Exception as e:
-        st.error(f"Error selecting folder: {e}")
-        return None
 
 # Load Settings
 SETTINGS_PATH = Path("config/settings.json")
@@ -71,47 +42,56 @@ if 'journal_dir' not in st.session_state:
 
 # Fluent Executable Picker
 col1, col2 = st.sidebar.columns([3, 1])
-with col1:
-    fluent_path = st.text_input("Fluent Executable", st.session_state['fluent_path'], key="fluent_input")
 with col2:
     if st.button("Browse", key="browse_fluent"):
-        path = pick_file("Select Fluent Executable", (("Executables", "*.exe"), ("All files", "*.*")))
-        if path:
+        path, err = pick_file("Select Fluent Executable", [("Executables", "*.exe"), ("All files", "*.*")])
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
             st.session_state['fluent_path'] = path
             st.rerun()
+with col1:
+    # Use key='fluent_path' so it binds directly to the session state variable we update
+    st.text_input("Fluent Executable", key="fluent_path")
 
 # Case File Picker
 col1, col2 = st.sidebar.columns([3, 1])
-with col1:
-    case_file = st.text_input("Case File (.cas)", st.session_state['case_file'], key="case_input")
 with col2:
     if st.button("Browse", key="browse_case"):
-        path = pick_file("Select Case File", (("Fluent Case", "*.cas;*.cas.h5"), ("All files", "*.*")))
-        if path:
+        path, err = pick_file("Select Case File", [("Fluent Case", "*.cas;*.cas.h5"), ("All files", "*.*")])
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
             st.session_state['case_file'] = path
             st.rerun()
+with col1:
+    st.text_input("Case File (.cas)", key="case_file")
 
 # Output Directory Picker
 col1, col2 = st.sidebar.columns([3, 1])
-with col1:
-    output_dir = st.text_input("Output Directory", st.session_state['output_dir'], key="output_input")
 with col2:
     if st.button("Browse", key="browse_output"):
-        path = pick_folder("Select Output Directory")
-        if path:
+        path, err = pick_folder("Select Output Directory")
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
             st.session_state['output_dir'] = path
             st.rerun()
+with col1:
+    st.text_input("Output Directory", key="output_dir")
 
 # Journal Directory Picker
 col1, col2 = st.sidebar.columns([3, 1])
-with col1:
-    journal_dir = st.text_input("Journal Directory", st.session_state['journal_dir'], key="journal_input")
 with col2:
     if st.button("Browse", key="browse_journal"):
-        path = pick_folder("Select Journal Directory")
-        if path:
+        path, err = pick_folder("Select Journal Directory")
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
             st.session_state['journal_dir'] = path
             st.rerun()
+with col1:
+    st.text_input("Journal Directory", key="journal_dir")
 
 st.sidebar.subheader("Parameters")
 if mode == "AoA Sweep":
@@ -129,6 +109,14 @@ iterations = st.sidebar.number_input("Iterations", value=settings.get("iteration
 n_cores = st.sidebar.number_input("Cores", value=settings.get("n_cores", 4))
 area = st.sidebar.number_input("Ref Area", value=settings.get("area", 0.3889))
 length = st.sidebar.number_input("Ref Length", value=settings.get("chord", 0.4))
+
+# Access paths from session state
+# Since we used the keys in text_input, the session state is automatically updated if user types
+# And if we update session state programmatically, the text input updates on rerun.
+fluent_path = st.session_state['fluent_path']
+case_file = st.session_state['case_file']
+output_dir = st.session_state['output_dir']
+journal_dir = st.session_state['journal_dir']
 
 # Main Area
 tab1, tab2 = st.tabs(["Simulation Control", "Results & Analysis"])
