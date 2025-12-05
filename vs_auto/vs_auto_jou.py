@@ -70,7 +70,7 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
         ]
 
     lines.append(f'(ti-menu-load-string "file/write-case-data {case_path.as_posix()}")')
-    lines.append("(exit)")
+
 
     journal_path.write_text("\n".join(lines))
     print(f"Created journal: {journal_path.name}")

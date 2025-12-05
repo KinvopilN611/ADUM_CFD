@@ -97,19 +97,31 @@ def load_data(path: Path):
     aoa_col = next((c for k, c in cols.items() if "aoa" in k or "angle" in k), None)
     cl_col = next((c for k, c in cols.items() if k in ("cl", "c_l", "lift")), None)
     cd_col = next((c for k, c in cols.items() if k in ("cd", "c_d", "drag")), None)
+    vel_col = next((c for k, c in cols.items() if "vel" in k or "speed" in k), None)
+
     if aoa_col is None:
         aoa_col = next((c for c in df.columns if "aoa" in c.lower()), None)
     if cl_col is None:
         cl_col = next((c for c in df.columns if "cl" in c.lower()), None)
     if cd_col is None:
         cd_col = next((c for c in df.columns if "cd" in c.lower()), None)
+    
+    # We don't raise error if velocity is missing, just fill with NaN or ignore
     if aoa_col is None or cl_col is None or cd_col is None:
         raise ValueError(f"Couldn't find AoA/CL/CD columns in {path}. Found columns: {df.columns.tolist()}")
-    out = pd.DataFrame({
+    
+    out_data = {
         "AoA_deg": df[aoa_col].astype(float),
         "CL": df[cl_col].astype(float),
         "CD": df[cd_col].astype(float),
-    })
+    }
+    
+    if vel_col:
+        out_data["Velocity"] = df[vel_col].astype(float)
+    else:
+        out_data["Velocity"] = np.nan
+
+    out = pd.DataFrame(out_data)
     return out
 
 # -------------------------

@@ -16,24 +16,40 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from fluent_auto.fluent_auto_data import load_data
+    from fluent_auto.auto_extract import process_folder
 except ImportError:
-    # Fallback if running from a different location or if import fails
-    def load_data(path: Path):
-        df = pd.read_csv(path)
-        # Simple column mapping fallback
-        cols = {c.lower(): c for c in df.columns}
-        aoa_col = next((c for k, c in cols.items() if "aoa" in k), None)
-        cl_col = next((c for k, c in cols.items() if "cl" in k), None)
-        cd_col = next((c for k, c in cols.items() if "cd" in k), None)
-        
-        if not all([aoa_col, cl_col, cd_col]):
-             raise ValueError("Could not find AoA, CL, CD columns")
-             
-        return pd.DataFrame({
-            "AoA_deg": pd.to_numeric(df[aoa_col], errors='coerce'),
-            "CL": pd.to_numeric(df[cl_col], errors='coerce'),
-            "CD": pd.to_numeric(df[cd_col], errors='coerce')
-        }).dropna()
+    # Try importing directly if we are inside the directory
+    try:
+        from fluent_auto_data import load_data
+        from auto_extract import process_folder
+    except ImportError:
+        # Fallback if running from a different location or if import fails
+        def load_data(path: Path):
+            df = pd.read_csv(path)
+            # Simple column mapping fallback
+            cols = {c.lower(): c for c in df.columns}
+            aoa_col = next((c for k, c in cols.items() if "aoa" in k), None)
+            cl_col = next((c for k, c in cols.items() if "cl" in k), None)
+            cd_col = next((c for k, c in cols.items() if "cd" in k), None)
+            vel_col = next((c for k, c in cols.items() if "vel" in k or "speed" in k), None)
+            
+            if not all([aoa_col, cl_col, cd_col]):
+                 raise ValueError("Could not find AoA, CL, CD columns")
+                 
+            out_data = {
+                "AoA_deg": pd.to_numeric(df[aoa_col], errors='coerce'),
+                "CL": pd.to_numeric(df[cl_col], errors='coerce'),
+                "CD": pd.to_numeric(df[cd_col], errors='coerce')
+            }
+            if vel_col:
+                out_data["Velocity"] = pd.to_numeric(df[vel_col], errors='coerce')
+            else:
+                out_data["Velocity"] = np.nan
+                
+            return pd.DataFrame(out_data).dropna(subset=["AoA_deg", "CL", "CD"])
+            
+        def process_folder(folder_path):
+            raise ImportError("Could not import auto_extract. Please ensure fluent_auto package is in path.")
 
 try:
     from stall_detection import detect_stall
@@ -60,7 +76,12 @@ class AutoGraphApp:
         self.notebook.add(self.tab_polars, text="Aerodynamic Polars")
         self.setup_polars_ui(self.tab_polars)
         
-        # Tab 2: Richardson Extrapolation
+        # Tab 2: Velocity Sweep
+        self.tab_velocity = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_velocity, text="Velocity Sweep")
+        self.setup_velocity_ui(self.tab_velocity)
+
+        # Tab 3: Richardson Extrapolation
         self.tab_richardson = ttk.Frame(self.notebook)
         self.notebook.add(self.tab_richardson, text="Richardson Extrapolation")
         self.setup_richardson_ui(self.tab_richardson)
@@ -129,6 +150,52 @@ class AutoGraphApp:
         self.canvas.mpl_connect("scroll_event", self.on_scroll)
         self.canvas.mpl_connect("button_press_event", self.on_press)
         self.canvas.mpl_connect("button_release_event", self.on_release)
+
+    def setup_velocity_ui(self, parent):
+        # Layout similar to Polars but for Velocity
+        main_frame = ttk.Frame(parent)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Sidebar for Velocity Tab
+        sidebar = ttk.Frame(main_frame, width=250, padding=10)
+        sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        
+        ttk.Label(sidebar, text="Velocity Data", font=("Segoe UI", 12, "bold")).pack(pady=(0, 10))
+        
+        ttk.Button(sidebar, text="Extract Data from Folder...", command=self.extract_velocity_data).pack(fill=tk.X, pady=5)
+        ttk.Separator(sidebar, orient='horizontal').pack(fill=tk.X, pady=10)
+        
+        ttk.Label(sidebar, text="Loaded Files:", font=("Segoe UI", 10)).pack(anchor="w")
+        # We can share the file list or have a separate one. For simplicity, let's share the main loaded data
+        # but maybe just show a label saying "Use Main Tab to Manage Files" or similar?
+        # Or just replicate the add/remove buttons?
+        # Let's just add a button to add files here too, calling the same method.
+        ttk.Button(sidebar, text="Add CSV Files...", command=self.add_files).pack(fill=tk.X, pady=2)
+        
+        # Plot Area
+        plot_frame = ttk.Frame(main_frame)
+        plot_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+        
+        self.fig_vel = Figure(figsize=(10, 8), dpi=100)
+        self.ax_v1 = self.fig_vel.add_subplot(221) # CL vs Velocity
+        self.ax_v2 = self.fig_vel.add_subplot(222) # CD vs Velocity
+        self.ax_v3 = self.fig_vel.add_subplot(223) # Eff vs Velocity
+        self.ax_v4 = self.fig_vel.add_subplot(224) # Empty or other
+        
+        self.fig_vel.tight_layout(pad=4.0)
+        
+        self.canvas_vel = FigureCanvasTkAgg(self.fig_vel, master=plot_frame)
+        self.canvas_vel.draw()
+        self.canvas_vel.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        
+        toolbar = NavigationToolbar2Tk(self.canvas_vel, plot_frame)
+        toolbar.update()
+        
+        # Connect Events
+        self.canvas_vel.mpl_connect("motion_notify_event", self.on_hover)
+        self.canvas_vel.mpl_connect("scroll_event", self.on_scroll)
+        self.canvas_vel.mpl_connect("button_press_event", self.on_press)
+        self.canvas_vel.mpl_connect("button_release_event", self.on_release)
 
     def setup_richardson_ui(self, parent):
         # Layout: Left Input, Right Plots
@@ -332,6 +399,12 @@ class AutoGraphApp:
                 self.open_full_screen_graph("CD-AoA")
             elif event.inaxes == self.ax4:
                 self.open_full_screen_graph("Eff-AoA")
+            elif event.inaxes == self.ax_v1:
+                self.open_full_screen_graph("CL-Vel")
+            elif event.inaxes == self.ax_v2:
+                self.open_full_screen_graph("CD-Vel")
+            elif event.inaxes == self.ax_v3:
+                self.open_full_screen_graph("Eff-Vel")
             return
 
         if event.button == 3 and event.inaxes: # Right click
@@ -461,6 +534,29 @@ class AutoGraphApp:
         self.file_list.delete(0, tk.END)
         self.update_plots()
 
+    def extract_velocity_data(self):
+        folder_path = filedialog.askdirectory(title="Select Folder with .frp files")
+        if not folder_path:
+            return
+            
+        try:
+            df = process_folder(folder_path)
+            if df is not None and not df.empty:
+                # Save to CSV
+                save_path = Path(folder_path) / "velocity_sweep_data.csv"
+                df.to_csv(save_path, index=False)
+                
+                # Load it
+                self.loaded_data[save_path] = df
+                self.file_list.insert(tk.END, save_path.name)
+                self.update_plots()
+                
+                messagebox.showinfo("Success", f"Extracted data saved to {save_path.name} and loaded.")
+            else:
+                messagebox.showwarning("No Data", "No valid data found in the selected folder.")
+        except Exception as e:
+            messagebox.showerror("Extraction Error", str(e))
+
     def save_figure(self):
         file_path = filedialog.asksaveasfilename(
             defaultextension=".png",
@@ -493,6 +589,8 @@ class AutoGraphApp:
                     df["AoA_deg"] = pd.to_numeric(df["AoA_deg"], errors='coerce')
                     df["CL"] = pd.to_numeric(df["CL"], errors='coerce')
                     df["CD"] = pd.to_numeric(df["CD"], errors='coerce')
+                    if "Velocity" in df.columns:
+                        df["Velocity"] = pd.to_numeric(df["Velocity"], errors='coerce')
                     df = df.dropna(subset=["AoA_deg", "CL", "CD"])
                 except Exception as e:
                     print(f"Error converting data for {path}: {e}")
@@ -511,9 +609,11 @@ class AutoGraphApp:
                 if detect_stall and len(df_sorted) > 3:
                     stall_angle = detect_stall(df_sorted["AoA_deg"].values, df_sorted["CL"].values)
                 
-                if stall_angle is None:
+                if stall_angle is None and not df_sorted.empty:
                      idx_max = df_sorted["CL"].idxmax()
                      stall_angle = df_sorted.loc[idx_max, "AoA_deg"]
+                elif stall_angle is None:
+                     stall_angle = 0.0 # Default fallback
 
                 stats_str += f"[{label}]\n"
                 stats_str += f"  Max CL: {cl_max:.4f}\n"
@@ -534,6 +634,19 @@ class AutoGraphApp:
         self.ax4.legend()
         
         self.canvas.draw()
+        
+        # Update Velocity Plots
+        self.draw_velocity_graph(self.ax_v1, "CL-Vel")
+        self.draw_velocity_graph(self.ax_v2, "CD-Vel")
+        self.draw_velocity_graph(self.ax_v3, "Eff-Vel")
+        self.ax_v4.clear() # Clear unused for now
+        self.ax_v4.axis('off')
+        
+        self.ax_v1.legend()
+        self.ax_v2.legend()
+        self.ax_v3.legend()
+        
+        self.canvas_vel.draw()
 
     def draw_graph(self, ax, graph_type):
         ax.clear()
@@ -554,6 +667,18 @@ class AutoGraphApp:
         elif graph_type == "Eff-AoA":
             ax.set_title("Efficiency ($L/D$ vs AoA)")
             ax.set_xlabel("AoA (deg)")
+            ax.set_ylabel("$L/D$")
+        elif graph_type == "CL-Vel":
+            ax.set_title("Lift vs Velocity")
+            ax.set_xlabel("Velocity (m/s)")
+            ax.set_ylabel("$C_L$")
+        elif graph_type == "CD-Vel":
+            ax.set_title("Drag vs Velocity")
+            ax.set_xlabel("Velocity (m/s)")
+            ax.set_ylabel("$C_D$")
+        elif graph_type == "Eff-Vel":
+            ax.set_title("Efficiency vs Velocity")
+            ax.set_xlabel("Velocity (m/s)")
             ax.set_ylabel("$L/D$")
             
         ax.grid(True)
@@ -593,7 +718,47 @@ class AutoGraphApp:
                 ax.plot(df_sorted["AoA_deg"], df_sorted["CD"], marker=marker, color=color, label=label)
             elif graph_type == "Eff-AoA":
                 ax.plot(df_sorted["AoA_deg"], df_sorted["Eff"], marker=marker, color=color, label=label)
+            
+    def draw_velocity_graph(self, ax, graph_type):
+        ax.clear()
+        
+        # Set Labels
+        if graph_type == "CL-Vel":
+            ax.set_title("Lift vs Velocity")
+            ax.set_xlabel("Velocity (m/s)")
+            ax.set_ylabel("$C_L$")
+        elif graph_type == "CD-Vel":
+            ax.set_title("Drag vs Velocity")
+            ax.set_xlabel("Velocity (m/s)")
+            ax.set_ylabel("$C_D$")
+        elif graph_type == "Eff-Vel":
+            ax.set_title("Efficiency vs Velocity")
+            ax.set_xlabel("Velocity (m/s)")
+            ax.set_ylabel("$L/D$")
+            
+        ax.grid(True)
+        
+        if not self.loaded_data:
+            return
+            
+        for i, (path, df) in enumerate(self.loaded_data.items()):
+            if "Velocity" not in df.columns or df["Velocity"].isnull().all():
+                continue
                 
+            label = path.stem
+            color = self.colors[i % len(self.colors)]
+            marker = 'o'
+            
+            df_sorted = df.sort_values("Velocity")
+            df_sorted["Eff"] = df_sorted.apply(lambda row: row["CL"]/row["CD"] if row["CD"] != 0 else 0, axis=1)
+            
+            if graph_type == "CL-Vel":
+                ax.plot(df_sorted["Velocity"], df_sorted["CL"], marker=marker, color=color, label=label)
+            elif graph_type == "CD-Vel":
+                ax.plot(df_sorted["Velocity"], df_sorted["CD"], marker=marker, color=color, label=label)
+            elif graph_type == "Eff-Vel":
+                ax.plot(df_sorted["Velocity"], df_sorted["Eff"], marker=marker, color=color, label=label)
+
     def open_full_screen_graph(self, graph_type):
         new_window = tk.Toplevel(self.root)
         new_window.title(f"Full Screen View - {graph_type}")
@@ -616,7 +781,10 @@ class AutoGraphApp:
         # Note: NavigationToolbar2Tk packs itself. We don't need to pack it again usually, 
         # but let's make sure it's visible.
         
-        self.draw_graph(ax, graph_type)
+        if "Vel" in graph_type:
+             self.draw_velocity_graph(ax, graph_type)
+        else:
+             self.draw_graph(ax, graph_type)
         ax.legend()
         canvas.draw()
 

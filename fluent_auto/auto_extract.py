@@ -34,8 +34,15 @@ def parse_force_report(filepath):
         "AoA_deg": None,          # from filename
         "AoA_reported": None,     # from Forces - Direction Vector
         "CL": None,
+        "CL": None,
         "CD": None,
+        "Velocity": None,
     }
+
+    # Velocity from filename (vs_ pattern)
+    vel_match = re.search(r"vs[_=]*(-?\d+\.?\d*)", filepath.stem, re.IGNORECASE)
+    if vel_match:
+        result["Velocity"] = float(vel_match.group(1))
 
     # AoA from filename
     # Pattern 1: aoa followed by optional separator (excluding -) and number
@@ -78,8 +85,12 @@ def parse_force_report(filepath):
         elif filepath.name.lower().startswith("cd_"):
             result["CD"] = totC
 
+    # Fallback: If AoA_deg (from filename) is missing, use AoA_reported
+    if result["AoA_deg"] is None and result["AoA_reported"] is not None:
+        result["AoA_deg"] = result["AoA_reported"]
+
     # Debug output
-    print(f"Parsed {filepath.name} → AoA(file): {result['AoA_deg']}, AoA(reported): {result['AoA_reported']}, CL: {result['CL']}, CD: {result['CD']}")
+    print(f"Parsed {filepath.name} → AoA: {result['AoA_deg']}, Vel: {result['Velocity']}, CL: {result['CL']}, CD: {result['CD']}")
 
     return result
 
@@ -104,7 +115,18 @@ def process_folder(folder_path):
     # Note: Filename might be ambiguous if we merge, but we can keep the first one or list them.
     # For simplicity, we'll keep the first filename found for that AoA.
     
-    df = df.groupby("AoA_deg", as_index=False).first()
+    # Grouping logic
+    group_cols = []
+    if df["Velocity"].notna().any():
+        group_cols.append("Velocity")
+    if df["AoA_deg"].notna().any():
+        group_cols.append("AoA_deg")
+        
+    if group_cols:
+        df = df.groupby(group_cols, as_index=False).first()
+    else:
+        # Fallback if no grouping keys found (unlikely if parsing worked)
+        pass
     
     return df
 
