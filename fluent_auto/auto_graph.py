@@ -30,10 +30,10 @@ except ImportError:
              raise ValueError("Could not find AoA, CL, CD columns")
              
         return pd.DataFrame({
-            "AoA_deg": df[aoa_col],
-            "CL": df[cl_col],
-            "CD": df[cd_col]
-        })
+            "AoA_deg": pd.to_numeric(df[aoa_col], errors='coerce'),
+            "CL": pd.to_numeric(df[cl_col], errors='coerce'),
+            "CD": pd.to_numeric(df[cd_col], errors='coerce')
+        }).dropna()
 
 try:
     from stall_detection import detect_stall
@@ -67,6 +67,7 @@ class AutoGraphApp:
         
         # Hover Annotation
         self.annots = {} # ax -> annotation
+        self.pan_start = None # For panning
 
     def setup_polars_ui(self, parent):
         # Main Layout
@@ -88,6 +89,9 @@ class AutoGraphApp:
         ttk.Button(btn_frame, text="Add Files...", command=self.add_files).pack(side=tk.TOP, fill=tk.X, pady=2)
         ttk.Button(btn_frame, text="Remove Selected", command=self.remove_files).pack(side=tk.TOP, fill=tk.X, pady=2)
         ttk.Button(btn_frame, text="Clear All", command=self.clear_all).pack(side=tk.TOP, fill=tk.X, pady=2)
+        ttk.Separator(btn_frame, orient='horizontal').pack(fill=tk.X, pady=5)
+        ttk.Button(btn_frame, text="Reset View", command=self.update_plots).pack(side=tk.TOP, fill=tk.X, pady=2)
+        ttk.Button(btn_frame, text="Save Figure", command=self.save_figure).pack(side=tk.TOP, fill=tk.X, pady=2)
         
         ttk.Separator(sidebar, orient='horizontal').pack(fill=tk.X, pady=10)
         
@@ -120,13 +124,11 @@ class AutoGraphApp:
         self.canvas.draw()
         self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         
-        toolbar = NavigationToolbar2Tk(self.canvas, plot_frame)
-        toolbar.update()
-        self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
-        
         # Connect Events
         self.canvas.mpl_connect("motion_notify_event", self.on_hover)
         self.canvas.mpl_connect("scroll_event", self.on_scroll)
+        self.canvas.mpl_connect("button_press_event", self.on_press)
+        self.canvas.mpl_connect("button_release_event", self.on_release)
 
     def setup_richardson_ui(self, parent):
         # Layout: Left Input, Right Plots
@@ -177,6 +179,12 @@ class AutoGraphApp:
         toolbar = NavigationToolbar2Tk(self.rich_canvas, plot_frame)
         toolbar.update()
         self.rich_canvas.get_tk_widget().pack(fill=tk.X)
+        
+        # Connect Events for Richardson
+        self.rich_canvas.mpl_connect("scroll_event", self.on_scroll)
+        self.rich_canvas.mpl_connect("button_press_event", self.on_press)
+        self.rich_canvas.mpl_connect("button_release_event", self.on_release)
+        self.rich_canvas.mpl_connect("motion_notify_event", self.on_drag) # Reuse drag/hover logic if needed, but Richardson usually doesn't need complex hover
 
     def calc_richardson(self):
         try:
@@ -294,21 +302,83 @@ class AutoGraphApp:
             ax = event.inaxes
             scale = 1.1 if event.button == 'up' else 0.9
             
+            cur_xlim = ax.get_xlim()
+            cur_ylim = ax.get_ylim()
+            
+            xdata = event.xdata
+            ydata = event.ydata
+            
+            if xdata is None or ydata is None:
+                return
+
+            # Calculate new limits centered on cursor
+            x_left = xdata - cur_xlim[0]
+            x_right = cur_xlim[1] - xdata
+            y_bottom = ydata - cur_ylim[0]
+            y_top = cur_ylim[1] - ydata
+            
+            ax.set_xlim([xdata - x_left*scale, xdata + x_right*scale])
+            ax.set_ylim([ydata - y_bottom*scale, ydata + y_top*scale])
+            
+            event.canvas.draw_idle()
+
+    def on_press(self, event):
+        if event.dblclick and event.button == 1 and event.inaxes:
+            if event.inaxes == self.ax1:
+                self.open_full_screen_graph("CL-AoA")
+            elif event.inaxes == self.ax2:
+                self.open_full_screen_graph("CL-CD")
+            elif event.inaxes == self.ax3:
+                self.open_full_screen_graph("CD-AoA")
+            elif event.inaxes == self.ax4:
+                self.open_full_screen_graph("Eff-AoA")
+            return
+
+        if event.button == 3 and event.inaxes: # Right click
+            self.pan_start = dict(x=event.xdata, y=event.ydata, ax=event.inaxes, 
+                                  xlim=event.inaxes.get_xlim(), ylim=event.inaxes.get_ylim())
+
+    def on_release(self, event):
+        self.pan_start = None
+
+    def on_drag(self, event):
+        # Separate drag handler for Richardson if needed, or shared
+        if self.pan_start and event.inaxes == self.pan_start['ax']:
+             dx = event.xdata - self.pan_start['x']
+             dy = event.ydata - self.pan_start['y']
+             
+             # Panning moves the view, so we shift limits opposite to drag
+             # But wait, if we shift limits, xdata changes!
+             # Correct way for panning is complex with dynamic xdata.
+             # Simpler: Calculate delta in screen coords or relative coords?
+             # Actually, simpler approach:
+             # New center = Old center - delta
+             # But delta depends on current scale.
+             
+             # Let's use the initial limits and shift by the difference between initial click and current pos
+             # But current pos changes as we shift limits.
+             # Standard pan uses pixel delta.
+             pass
+
+    def on_hover(self, event):
+        # Handle Panning
+        if self.pan_start:
+            if event.inaxes != self.pan_start['ax']:
+                return
+            
+            ax = self.pan_start['ax']
+            
+            dx = event.xdata - self.pan_start['x']
+            dy = event.ydata - self.pan_start['y']
+            
             xlim = ax.get_xlim()
             ylim = ax.get_ylim()
             
-            xcenter = (xlim[0] + xlim[1]) / 2
-            ycenter = (ylim[0] + ylim[1]) / 2
-            
-            new_width = (xlim[1] - xlim[0]) * scale
-            new_height = (ylim[1] - ylim[0]) * scale
-            
-            ax.set_xlim([xcenter - new_width/2, xcenter + new_width/2])
-            ax.set_ylim([ycenter - new_height/2, ycenter + new_height/2])
-            
-            self.canvas.draw_idle()
+            ax.set_xlim(xlim - dx)
+            ax.set_ylim(ylim - dy)
+            event.canvas.draw_idle()
+            return
 
-    def on_hover(self, event):
         if event.inaxes:
             ax = event.inaxes
             
@@ -391,6 +461,18 @@ class AutoGraphApp:
         self.file_list.delete(0, tk.END)
         self.update_plots()
 
+    def save_figure(self):
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".png",
+            filetypes=[("PNG Image", "*.png"), ("PDF Document", "*.pdf"), ("All Files", "*.*")]
+        )
+        if file_path:
+            try:
+                self.fig.savefig(file_path, dpi=300)
+                messagebox.showinfo("Success", f"Figure saved to {file_path}")
+            except Exception as e:
+                messagebox.showerror("Error", f"Could not save figure:\n{e}")
+
     def update_stats(self, text):
         self.stats_text.configure(state='normal')
         self.stats_text.delete(1.0, tk.END)
@@ -398,43 +480,89 @@ class AutoGraphApp:
         self.stats_text.configure(state='disabled')
 
     def update_plots(self):
-        self.ax1.clear()
-        self.ax2.clear()
-        self.ax3.clear()
-        self.ax4.clear()
-        
-        # Clear annotations cache since axes are cleared
-        self.annots.clear()
-        
-        # Set Labels
-        self.ax1.set_title("Lift Curve ($C_L$ vs AoA)")
-        self.ax1.set_xlabel("AoA (deg)")
-        self.ax1.set_ylabel("$C_L$")
-        self.ax1.grid(True)
-        
-        self.ax2.set_title("Drag Polar ($C_L$ vs $C_D$)")
-        self.ax2.set_xlabel("$C_D$")
-        self.ax2.set_ylabel("$C_L$")
-        self.ax2.grid(True)
-        
-        self.ax3.set_title("Drag Curve ($C_D$ vs AoA)")
-        self.ax3.set_xlabel("AoA (deg)")
-        self.ax3.set_ylabel("$C_D$")
-        self.ax3.grid(True)
-        
-        self.ax4.set_title("Efficiency ($L/D$ vs AoA)")
-        self.ax4.set_xlabel("AoA (deg)")
-        self.ax4.set_ylabel("$L/D$")
-        self.ax4.grid(True)
-        
+        # Calculate Stats
         stats_str = ""
-        show_stall = self.show_stall_var.get()
-
         if not self.loaded_data:
             self.update_stats("No data loaded.")
-            self.canvas.draw()
-            return
+        else:
+            for i, (path, df) in enumerate(self.loaded_data.items()):
+                label = path.stem
+                
+                # Ensure numeric
+                try:
+                    df["AoA_deg"] = pd.to_numeric(df["AoA_deg"], errors='coerce')
+                    df["CL"] = pd.to_numeric(df["CL"], errors='coerce')
+                    df["CD"] = pd.to_numeric(df["CD"], errors='coerce')
+                    df = df.dropna(subset=["AoA_deg", "CL", "CD"])
+                except Exception as e:
+                    print(f"Error converting data for {path}: {e}")
+                    continue
+
+                df_sorted = df.sort_values("AoA_deg")
+                
+                cl_max = df_sorted["CL"].max()
+                
+                # Efficiency
+                df_sorted["Eff"] = df_sorted.apply(lambda row: row["CL"]/row["CD"] if row["CD"] != 0 else 0, axis=1)
+                max_eff = df_sorted["Eff"].max()
+                
+                # Stall Detection
+                stall_angle = None
+                if detect_stall and len(df_sorted) > 3:
+                    stall_angle = detect_stall(df_sorted["AoA_deg"].values, df_sorted["CL"].values)
+                
+                if stall_angle is None:
+                     idx_max = df_sorted["CL"].idxmax()
+                     stall_angle = df_sorted.loc[idx_max, "AoA_deg"]
+
+                stats_str += f"[{label}]\n"
+                stats_str += f"  Max CL: {cl_max:.4f}\n"
+                stats_str += f"  Max L/D: {max_eff:.2f}\n"
+                stats_str += f"  Stall AoA: {stall_angle:.1f} deg\n\n"
+        
+        self.update_stats(stats_str)
+
+        self.draw_graph(self.ax1, "CL-AoA")
+        self.draw_graph(self.ax2, "CL-CD")
+        self.draw_graph(self.ax3, "CD-AoA")
+        self.draw_graph(self.ax4, "Eff-AoA")
+        
+        # Add legends
+        self.ax1.legend()
+        self.ax2.legend()
+        self.ax3.legend()
+        self.ax4.legend()
+        
+        self.canvas.draw()
+
+    def draw_graph(self, ax, graph_type):
+        ax.clear()
+        
+        # Set Labels
+        if graph_type == "CL-AoA":
+            ax.set_title("Lift Curve ($C_L$ vs AoA)")
+            ax.set_xlabel("AoA (deg)")
+            ax.set_ylabel("$C_L$")
+        elif graph_type == "CL-CD":
+            ax.set_title("Drag Polar ($C_L$ vs $C_D$)")
+            ax.set_xlabel("$C_D$")
+            ax.set_ylabel("$C_L$")
+        elif graph_type == "CD-AoA":
+            ax.set_title("Drag Curve ($C_D$ vs AoA)")
+            ax.set_xlabel("AoA (deg)")
+            ax.set_ylabel("$C_D$")
+        elif graph_type == "Eff-AoA":
+            ax.set_title("Efficiency ($L/D$ vs AoA)")
+            ax.set_xlabel("AoA (deg)")
+            ax.set_ylabel("$L/D$")
             
+        ax.grid(True)
+        
+        if not self.loaded_data:
+            return
+
+        show_stall = self.show_stall_var.get()
+        
         for i, (path, df) in enumerate(self.loaded_data.items()):
             label = path.stem
             color = self.colors[i % len(self.colors)]
@@ -443,51 +571,54 @@ class AutoGraphApp:
             # Sort by AoA for line plots
             df_sorted = df.sort_values("AoA_deg")
             
-            # Calculate Stats
-            cl_max = df_sorted["CL"].max()
-            
             # Efficiency
             df_sorted["Eff"] = df_sorted.apply(lambda row: row["CL"]/row["CD"] if row["CD"] != 0 else 0, axis=1)
-            max_eff = df_sorted["Eff"].max()
             
             # Stall Detection
             stall_angle = None
-            if detect_stall and len(df_sorted) > 3:
-                stall_angle = detect_stall(df_sorted["AoA_deg"].values, df_sorted["CL"].values)
-            
-            # Fallback stall (max CL angle) if detection fails or not available
-            if stall_angle is None:
-                 idx_max = df_sorted["CL"].idxmax()
-                 stall_angle = df_sorted.loc[idx_max, "AoA_deg"]
+            if graph_type == "CL-AoA" and show_stall:
+                 if detect_stall and len(df_sorted) > 3:
+                    stall_angle = detect_stall(df_sorted["AoA_deg"].values, df_sorted["CL"].values)
+                 if stall_angle is None:
+                     idx_max = df_sorted["CL"].idxmax()
+                     stall_angle = df_sorted.loc[idx_max, "AoA_deg"]
 
-            stats_str += f"[{label}]\n"
-            stats_str += f"  Max CL: {cl_max:.4f}\n"
-            stats_str += f"  Max L/D: {max_eff:.2f}\n"
-            stats_str += f"  Stall AoA: {stall_angle:.1f} deg\n\n"
-
-            # 1. CL vs AoA
-            self.ax1.plot(df_sorted["AoA_deg"], df_sorted["CL"], marker=marker, color=color, label=label)
-            if show_stall and stall_angle is not None:
-                self.ax1.axvline(x=stall_angle, color=color, linestyle='--', alpha=0.7)
-            
-            # 2. CD vs CL
-            self.ax2.plot(df_sorted["CD"], df_sorted["CL"], marker=marker, color=color, label=label)
-            
-            # 3. CD vs AoA
-            self.ax3.plot(df_sorted["AoA_deg"], df_sorted["CD"], marker=marker, color=color, label=label)
-            
-            # 4. Efficiency
-            self.ax4.plot(df_sorted["AoA_deg"], df_sorted["Eff"], marker=marker, color=color, label=label)
-
-        self.update_stats(stats_str)
-
-        # Add legends
-        self.ax1.legend()
-        self.ax2.legend()
-        self.ax3.legend()
-        self.ax4.legend()
+            if graph_type == "CL-AoA":
+                ax.plot(df_sorted["AoA_deg"], df_sorted["CL"], marker=marker, color=color, label=label)
+                if show_stall and stall_angle is not None:
+                    ax.axvline(x=stall_angle, color=color, linestyle='--', alpha=0.7)
+            elif graph_type == "CL-CD":
+                ax.plot(df_sorted["CD"], df_sorted["CL"], marker=marker, color=color, label=label)
+            elif graph_type == "CD-AoA":
+                ax.plot(df_sorted["AoA_deg"], df_sorted["CD"], marker=marker, color=color, label=label)
+            elif graph_type == "Eff-AoA":
+                ax.plot(df_sorted["AoA_deg"], df_sorted["Eff"], marker=marker, color=color, label=label)
+                
+    def open_full_screen_graph(self, graph_type):
+        new_window = tk.Toplevel(self.root)
+        new_window.title(f"Full Screen View - {graph_type}")
+        new_window.geometry("1000x800")
         
-        self.canvas.draw()
+        # Plot Frame
+        plot_frame = ttk.Frame(new_window)
+        plot_frame.pack(fill=tk.BOTH, expand=True)
+        
+        fig = Figure(figsize=(10, 8), dpi=100)
+        ax = fig.add_subplot(111)
+        
+        canvas = FigureCanvasTkAgg(fig, master=plot_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        
+        # Toolbar
+        toolbar = NavigationToolbar2Tk(canvas, plot_frame)
+        toolbar.update()
+        # Note: NavigationToolbar2Tk packs itself. We don't need to pack it again usually, 
+        # but let's make sure it's visible.
+        
+        self.draw_graph(ax, graph_type)
+        ax.legend()
+        canvas.draw()
 
 if __name__ == "__main__":
     root = tk.Tk()

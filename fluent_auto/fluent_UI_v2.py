@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, filedialog, scrolledtext, messagebox, font
+from tkinter import ttk, filedialog, scrolledtext, messagebox, font, Toplevel
 import threading
 import sys
 import math
@@ -7,9 +7,34 @@ import subprocess
 import time
 import re
 import pandas as pd
+import numpy as np
 from pathlib import Path
 import datetime
 import os
+
+# Matplotlib integration
+import matplotlib
+matplotlib.use("TkAgg")
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
+import matplotlib.pyplot as plt
+
+# Import stall detection
+try:
+    from stall_detection import detect_stall
+except ImportError:
+    detect_stall = None
+
+# Import Polar Analysis and Defaults
+try:
+    from fluent_auto.fluent_auto_data import fit_lift_curve, fit_drag_polar, quadratic, DEFAULT_CHORD, DEFAULT_AREA, DEFAULT_AR
+except ImportError:
+    fit_lift_curve = None
+    fit_drag_polar = None
+    quadratic = None
+    DEFAULT_CHORD = 0.4
+    DEFAULT_AREA = 0.3878871
+    DEFAULT_AR = DEFAULT_AREA / (DEFAULT_CHORD ** 2)
 
 # ========================== LOGIC CLASS ==========================
 
@@ -36,6 +61,11 @@ class FluentAutomationLogic:
         n_angles = self.config["n_angles"]
         velocity = self.config["velocity"]
         iterations = self.config["iterations"]
+        
+        # Use configured values for reference geometry, fallback to defaults
+        ref_area = self.config.get("area", DEFAULT_AREA)
+        ref_chord = self.config.get("chord", DEFAULT_CHORD)
+
         output_dir = Path(self.config["output_dir"])
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -115,12 +145,13 @@ class FluentAutomationLogic:
                 f'(ti-menu-load-string "solve/report-definitions/edit cl force-vector {-report_sin:.3f} 0 {report_cos:.3f}")',
                 f'(ti-menu-load-string "report/reference-values density 1.225")',
                 f'(ti-menu-load-string "report/reference-values velocity 20.0")',
-                f'(ti-menu-load-string "report/reference-values area  0.3877491")',
-                f'(ti-menu-load-string "report/reference-values length 0.4")',
+                f'(ti-menu-load-string "report/reference-values area  {ref_area}")',
+                f'(ti-menu-load-string "report/reference-values length {ref_chord}")',
                 f'(ti-menu-load-string "solve/initialize hyb-initialization")',
                 f'(ti-menu-load-string "solve/iterate {iterations}")',
                 f'(ti-menu-load-string "report/forces/wall-forces yes {report_cos:.3f} 0 {report_sin:.3f} yes {cd_file.as_posix()}")',
                 f'(ti-menu-load-string "report/forces/wall-forces yes {-report_sin:.3f} 0 {report_cos:.3f} yes {cl_file.as_posix()}")',
+                f'(ti-menu-load-string "report/surface-integrals area-weighted-avg fluid:1 wing y-plus yes {yplus_file.as_posix()}")',
                 ""
             ]
 
@@ -258,6 +289,25 @@ class FluentAutomationLogic:
 
         df = pd.DataFrame(results)
         df = df.groupby("AoA_deg", as_index=False).first()
+        
+        # --- STALL DETECTION ---
+        if detect_stall:
+            try:
+                self.log("\nRunning Stall Detection...")
+                # Ensure we have enough points and sorted by AoA
+                df_sorted = df.sort_values("AoA_deg")
+                stall_angle = detect_stall(df_sorted["AoA_deg"].values, df_sorted["CL"].values)
+                
+                if stall_angle is not None:
+                    self.log(f"!!! DETECTED STALL ANGLE: {stall_angle:.2f} deg !!!")
+                    messagebox.showinfo("Stall Detected", f"Stall detected at {stall_angle:.2f} degrees!")
+                else:
+                    self.log("Stall not detected in the current range.")
+            except Exception as e:
+                self.log(f"Stall detection failed: {e}")
+        else:
+            self.log("\nStall detection module not found.")
+
         return df
 
     def run_process(self):
@@ -295,52 +345,257 @@ class FluentAutomationLogic:
             import traceback
             self.log(traceback.format_exc())
 
+# ========================== PLOT CLASS ==========================
+
+class PlotDashboard:
+    def __init__(self, parent, output_dir, logic_instance):
+        self.window = Toplevel(parent)
+        self.window.title("Live Simulation Results")
+        self.window.geometry("1100x700")
+        self.output_dir = Path(output_dir)
+        self.logic = logic_instance
+        self.running = True
+
+        # Main Layout: Left (Plots), Right (Stats)
+        main_frame = ttk.Frame(self.window)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Plot Frame
+        plot_frame = ttk.Frame(main_frame)
+        plot_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # Stats Frame
+        stats_frame = ttk.Frame(main_frame, padding=10)
+        stats_frame.pack(side=tk.RIGHT, fill=tk.Y, expand=False)
+        
+        ttk.Label(stats_frame, text="Analysis Results", font=("Segoe UI", 12, "bold")).pack(pady=(0, 10))
+        self.stats_text = tk.Text(stats_frame, width=30, height=40, font=("Consolas", 9), state='disabled', bg="#f0f0f0")
+        self.stats_text.pack(fill=tk.BOTH, expand=True)
+
+        # Matplotlib Figure
+        self.fig = Figure(figsize=(8, 5), dpi=100)
+        self.ax1 = self.fig.add_subplot(221) # CL vs AoA
+        self.ax2 = self.fig.add_subplot(222) # CD vs CL
+        self.ax3 = self.fig.add_subplot(223) # CD vs AoA
+        self.ax4 = self.fig.add_subplot(224) # Efficiency
+
+        self.fig.tight_layout(pad=3.0)
+
+        # Canvas
+        self.canvas = FigureCanvasTkAgg(self.fig, master=plot_frame)
+        self.canvas.draw()
+        self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        # Toolbar
+        toolbar = NavigationToolbar2Tk(self.canvas, plot_frame)
+        toolbar.update()
+        self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        # Start update loop
+        self.update_plots()
+        self.window.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def on_close(self):
+        self.running = False
+        self.window.destroy()
+
+    def update_stats(self, text):
+        self.stats_text.configure(state='normal')
+        self.stats_text.delete(1.0, tk.END)
+        self.stats_text.insert(tk.END, text)
+        self.stats_text.configure(state='disabled')
+
+    def update_plots(self):
+        if not self.running:
+            return
+
+        try:
+            # Re-use extraction logic to get current data
+            # We suppress logs here to avoid spamming the main window
+            files = sorted(self.output_dir.glob("*.frp"))
+            results = []
+            for file in files:
+                parsed = self.logic.parse_force_report(file)
+                if parsed.get("AoA_deg") is not None and (parsed.get("CL") is not None or parsed.get("CD") is not None):
+                    results.append(parsed)
+            
+            if results:
+                df = pd.DataFrame(results)
+                df = df.groupby("AoA_deg", as_index=False).first().sort_values("AoA_deg")
+
+                # Clear axes
+                self.ax1.clear()
+                self.ax2.clear()
+                self.ax3.clear()
+                self.ax4.clear()
+
+                # --- ANALYSIS ---
+                stats_str = "--- Simulation Stats ---\n\n"
+                
+                # 1. Lift Curve (CL vs AoA)
+                self.ax1.plot(df["AoA_deg"], df["CL"], 'b-o', label="Data")
+                self.ax1.set_title("Lift Curve ($C_L$ vs AoA)")
+                self.ax1.set_xlabel("AoA (deg)")
+                self.ax1.set_ylabel("$C_L$")
+                self.ax1.grid(True)
+
+                # Fit Lift Curve
+                if fit_lift_curve and len(df) > 3:
+                    try:
+                        slope, slope_rad, alpha0, _, _ = fit_lift_curve(df["AoA_deg"].values, df["CL"].values)
+                        stats_str += f"Lift Slope: {slope:.4f} /deg\n"
+                        stats_str += f"Alpha0: {alpha0:.2f} deg\n"
+                        
+                        # Plot linear fit
+                        aoa_range = np.linspace(df["AoA_deg"].min(), df["AoA_deg"].max(), 100)
+                        cl_fit = slope * aoa_range + (-slope * alpha0)
+                        self.ax1.plot(aoa_range, cl_fit, 'b--', alpha=0.5, label=f"Fit (a={slope:.3f})")
+                    except Exception as e:
+                        stats_str += f"Lift Fit Error: {e}\n"
+
+                # Stall Detection
+                if detect_stall and len(df) > 3:
+                    stall_angle = detect_stall(df["AoA_deg"].values, df["CL"].values)
+                    if stall_angle is not None:
+                        self.ax1.axvline(x=stall_angle, color='r', linestyle='--', label=f"Stall: {stall_angle:.1f}°")
+                        stats_str += f"Stall Angle: {stall_angle:.1f} deg\n"
+                        
+                        # Get CL max
+                        cl_max = df[df["AoA_deg"] == stall_angle]["CL"].values[0] if not df[df["AoA_deg"] == stall_angle].empty else df["CL"].max()
+                        stats_str += f"CL Max: {cl_max:.4f}\n"
+
+                self.ax1.legend()
+
+                # 2. Drag Polar (CD vs CL)
+                if "CD" in df.columns:
+                    self.ax2.plot(df["CD"], df["CL"], 'g-o', label="Data")
+                    self.ax2.set_title("Drag Polar ($C_L$ vs $C_D$)")
+                    self.ax2.set_xlabel("$C_D$")
+                    self.ax2.set_ylabel("$C_L$")
+                    self.ax2.grid(True)
+
+                    # Fit Drag Polar
+                    if fit_drag_polar and len(df) > 3:
+                        try:
+                            CD0, k, _ = fit_drag_polar(df["CL"].values, df["CD"].values)
+                            stats_str += f"\nCD0: {CD0:.5f}\n"
+                            stats_str += f"k (Induced): {k:.4f}\n"
+                            
+                            # Calculate Oswald e
+                            # Priority: Config AR -> Config Area/Chord -> Default AR
+                            AR = None
+                            config_ar = self.logic.config.get("ar")
+                            config_area = self.logic.config.get("area")
+                            config_chord = self.logic.config.get("chord")
+
+                            if config_ar:
+                                AR = config_ar
+                            elif config_area and config_chord:
+                                AR = config_area / (config_chord ** 2)
+                            else:
+                                AR = DEFAULT_AR
+
+                            if k > 0 and AR:
+                                e = 1.0 / (math.pi * AR * k)
+                                stats_str += f"Oswald e: {e:.3f}\n(AR={AR:.2f})\n"
+
+                            # Plot quadratic fit
+                            cl_range = np.linspace(df["CL"].min(), df["CL"].max(), 100)
+                            cd_fit = quadratic(cl_range, CD0, k)
+                            self.ax2.plot(cd_fit, cl_range, 'g--', alpha=0.5, label="Quad Fit")
+                        except Exception as e:
+                            stats_str += f"Drag Fit Error: {e}\n"
+                    
+                    self.ax2.legend()
+
+                # 3. Drag Curve (CD vs AoA)
+                if "CD" in df.columns:
+                    self.ax3.plot(df["AoA_deg"], df["CD"], 'r-o')
+                    self.ax3.set_title("Drag Curve ($C_D$ vs AoA)")
+                    self.ax3.set_xlabel("AoA (deg)")
+                    self.ax3.set_ylabel("$C_D$")
+                    self.ax3.grid(True)
+
+                # 4. Efficiency (CL/CD vs AoA)
+                if "CD" in df.columns and "CL" in df.columns:
+                    # Avoid division by zero
+                    df["Eff"] = df.apply(lambda row: row["CL"]/row["CD"] if row["CD"] != 0 else 0, axis=1)
+                    self.ax4.plot(df["AoA_deg"], df["Eff"], 'm-o')
+                    self.ax4.set_title("Efficiency ($C_L/C_D$ vs AoA)")
+                    self.ax4.set_xlabel("AoA (deg)")
+                    self.ax4.set_ylabel("$L/D$")
+                    self.ax4.grid(True)
+                    
+                    max_eff = df["Eff"].max()
+                    stats_str += f"\nMax L/D: {max_eff:.2f}"
+
+                self.update_stats(stats_str)
+                self.canvas.draw()
+
+        except Exception as e:
+            print(f"Plot update error: {e}")
+
+        # Schedule next update (5 seconds)
+        self.window.after(5000, self.update_plots)
+
 # ========================== UI CLASS ==========================
 
 class FluentApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Fluent Automation Controller")
-        self.root.geometry("900x800")
+        self.root.geometry("1200x700")
         
         # --- THEME CONFIGURATION ---
         self.colors = {
-            "bg": "#b0b0b0",
-            "fg": "#ffffff",
+            "bg": "#bfbfbf",
+            "fg": "#000000",
             "accent": "#ffcc99",
-            "accent_hover": "#ffbb99",
-            "panel": "#3c3c3c",
-            "entry_bg": "#4a4a4a",
-            "entry_fg": "#ffffff",
-            "text_bg": "#1e1e1e",
+            "accent_hover": "#ffbb88",
+            "panel": "#d0d0d0",
+            "entry_bg": "#ffffff",
+            "entry_fg": "#000000",
+            "text_bg": "#ffffff",
             "success": "#4caf50",
-            "error": "#f44336"
+            "error": "#f44336",
+            "border": "#444444"
         }
         
         self.style = ttk.Style()
         self.style.theme_use('clam')
         
         # Configure styles
-        self.style.configure(".", background=self.colors["bg"], foreground=self.colors["fg"], font=("Segoe UI", 10))
+        self.style.configure(".", background=self.colors["bg"], foreground=self.colors["fg"], font=("Segoe UI", 9))
         self.style.configure("TFrame", background=self.colors["bg"])
         self.style.configure("Panel.TFrame", background=self.colors["panel"], relief="flat")
         
         self.style.configure("TLabel", background=self.colors["bg"], foreground=self.colors["fg"])
         self.style.configure("Panel.TLabel", background=self.colors["panel"], foreground=self.colors["fg"])
-        self.style.configure("Header.TLabel", font=("Segoe UI", 18, "bold"), foreground=self.colors["accent"])
+        self.style.configure("Header.TLabel", font=("Segoe UI", 14, "bold"), foreground="#333333")
         
-        self.style.configure("TLabelframe", background=self.colors["bg"], bordercolor=self.colors["panel"])
-        self.style.configure("TLabelframe.Label", background=self.colors["bg"], foreground=self.colors["accent"], font=("Segoe UI", 11, "bold"))
+        self.style.configure("TLabelframe", background=self.colors["bg"], bordercolor=self.colors["border"], borderwidth=2, relief="solid")
+        self.style.configure("TLabelframe.Label", background=self.colors["bg"], foreground="#333333", font=("Segoe UI", 9, "bold"))
 
-        self.style.configure("TEntry", fieldbackground=self.colors["entry_bg"], foreground=self.colors["entry_fg"], bordercolor=self.colors["panel"], lightcolor=self.colors["panel"], darkcolor=self.colors["panel"])
+        self.style.configure("TEntry", 
+                             fieldbackground=self.colors["entry_bg"], 
+                             foreground=self.colors["entry_fg"], 
+                             bordercolor=self.colors["border"], 
+                             lightcolor=self.colors["border"], 
+                             darkcolor=self.colors["border"],
+                             borderwidth=2,
+                             relief="solid")
         
-        self.style.configure("TButton", background=self.colors["accent"], foreground="white", borderwidth=0, focuscolor=self.colors["accent"], font=("Segoe UI", 10, "bold"), padding=8)
-        self.style.map("TButton", background=[("active", self.colors["accent_hover"]), ("disabled", "#555555")])
+        self.style.configure("TButton", background=self.colors["accent"], foreground="black", borderwidth=1, bordercolor=self.colors["border"], focuscolor=self.colors["accent"], font=("Segoe UI", 9, "bold"), padding=4)
+        self.style.map("TButton", background=[("active", self.colors["accent_hover"]), ("disabled", "#999999")])
         
-        self.style.configure("Stop.TButton", background=self.colors["error"])
-        self.style.map("Stop.TButton", background=[("active", "#d32f2f"), ("disabled", "#555555")])
+        self.style.configure("Stop.TButton", background=self.colors["error"], foreground="white")
+        self.style.map("Stop.TButton", background=[("active", "#d32f2f"), ("disabled", "#999999")])
 
         self.root.configure(bg=self.colors["bg"])
+
+        self.start_time = None
+        self.is_running = False
+        self.logic = None # Initialize logic placeholder
 
         self.setup_ui()
         
@@ -355,24 +610,50 @@ class FluentApp:
             "n_angles": "31",
             "velocity": "20.0",
             "iterations": "150",
-            "n_cores": "4"
+            "n_cores": "4",
+            "chord": str(DEFAULT_CHORD),
+            "area": str(DEFAULT_AREA),
+            "ar": ""
         }
         self.load_defaults()
 
     def setup_ui(self):
-        # Main container with padding
-        main_container = ttk.Frame(self.root, padding="20")
+        # Main container
+        main_container = ttk.Frame(self.root, padding="10")
         main_container.pack(fill=tk.BOTH, expand=True)
 
         # Header
         header_frame = ttk.Frame(main_container)
-        header_frame.pack(fill=tk.X, pady=(0, 20))
+        header_frame.pack(fill=tk.X, side=tk.TOP, pady=(0, 10))
         ttk.Label(header_frame, text="Fluent Automation Controller", style="Header.TLabel").pack(side=tk.LEFT)
-        ttk.Label(header_frame, text="v1.0", foreground="#888888").pack(side=tk.LEFT, padx=10, pady=(8, 0))
+        self.time_label = ttk.Label(header_frame, text="Run Time: 00:00:00", font=("Consolas", 14, "bold"))
+        self.time_label.pack(side=tk.RIGHT)
 
-        # --- PATHS SECTION ---
-        paths_frame = ttk.LabelFrame(main_container, text="  Configuration Paths  ", padding="15")
-        paths_frame.pack(fill=tk.X, pady=(0, 15))
+        # --- BOTTOM BAR (Controls) ---
+        bottom_bar = ttk.Frame(main_container)
+        bottom_bar.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
+
+        self.start_btn = ttk.Button(bottom_bar, text="START PROCESSING", command=self.start_process, cursor="hand2")
+        self.start_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10), ipady=5)
+
+        self.stop_btn = ttk.Button(bottom_bar, text="STOP", command=self.stop_process, style="Stop.TButton", state=tk.DISABLED, cursor="hand2")
+        self.stop_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 0), ipady=5)
+
+        # PLOT BUTTON
+        self.plot_btn = ttk.Button(bottom_bar, text="Show Live Plots", command=self.show_plots, cursor="hand2")
+        self.plot_btn.pack(side=tk.RIGHT, fill=tk.X, padx=(10, 0), ipady=5)
+
+        # Content Split (Left: Settings, Right: Logs)
+        content_frame = ttk.Frame(main_container)
+        content_frame.pack(fill=tk.BOTH, expand=True)
+
+        # --- LEFT COLUMN (Settings) ---
+        left_col = ttk.Frame(content_frame)
+        left_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 15))
+        
+        # Paths
+        paths_frame = ttk.LabelFrame(left_col, text="  Configuration Paths  ", padding="10")
+        paths_frame.pack(fill=tk.X, pady=(0, 10))
 
         self.path_vars = {}
         paths = [
@@ -383,60 +664,63 @@ class FluentApp:
         ]
 
         for i, (label, key, is_file) in enumerate(paths):
-            ttk.Label(paths_frame, text=label).grid(row=i, column=0, sticky="w", pady=5)
+            ttk.Label(paths_frame, text=label).pack(anchor="w", pady=(5, 2))
+            
+            row_frame = ttk.Frame(paths_frame)
+            row_frame.pack(fill=tk.X, pady=(0, 10))
+            
             var = tk.StringVar()
             self.path_vars[key] = var
-            entry = ttk.Entry(paths_frame, textvariable=var)
-            entry.grid(row=i, column=1, sticky="ew", padx=10, pady=5)
+            entry = ttk.Entry(row_frame, textvariable=var, font=("Segoe UI", 10))
+            entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10), ipady=2)
             
-            btn = ttk.Button(paths_frame, text="Browse", width=8,
+            btn = ttk.Button(row_frame, text="Browse", width=8,
                              command=lambda k=key, f=is_file: self.browse(k, f))
-            btn.grid(row=i, column=2, pady=5)
-        
-        paths_frame.columnconfigure(1, weight=1)
+            btn.pack(side=tk.LEFT)
 
-        # --- PARAMETERS SECTION ---
-        params_frame = ttk.LabelFrame(main_container, text="  Simulation Parameters  ", padding="15")
-        params_frame.pack(fill=tk.X, pady=(0, 15))
+        # Parameters
+        params_frame = ttk.LabelFrame(left_col, text="  Simulation Parameters  ", padding="10")
+        params_frame.pack(fill=tk.X, pady=(0, 10))
 
         self.param_vars = {}
         params = [
             ("Min AoA", "min_aoa"), ("Max AoA", "max_aoa"), ("N Angles", "n_angles"),
-            ("Velocity (m/s)", "velocity"), ("Iterations", "iterations"), ("N Cores", "n_cores")
+            ("Velocity (m/s)", "velocity"), ("Iterations", "iterations"), ("N Cores", "n_cores"),
+            ("Chord (m)", "chord"), ("Area (m^2)", "area"), ("Aspect Ratio", "ar")
         ]
 
         for i, (label, key) in enumerate(params):
-            row = i // 3
-            col = (i % 3) * 2
-            ttk.Label(params_frame, text=label).grid(row=row, column=col, sticky="w", padx=(0, 5), pady=8)
+            row = i // 2
+            col = i % 2
+            
+            p_frame = ttk.Frame(params_frame)
+            p_frame.grid(row=row, column=col, sticky="ew", padx=10, pady=10)
+            
+            ttk.Label(p_frame, text=label).pack(anchor="w")
             var = tk.StringVar()
             self.param_vars[key] = var
-            entry = ttk.Entry(params_frame, textvariable=var, width=12)
-            entry.grid(row=row, column=col+1, sticky="w", padx=(0, 20), pady=8)
+            ttk.Entry(p_frame, textvariable=var, width=12, font=("Segoe UI", 10)).pack(fill=tk.X, pady=(2, 0), ipady=2)
 
-        # --- CONTROLS ---
-        controls_frame = ttk.Frame(main_container)
-        controls_frame.pack(fill=tk.X, pady=(0, 15))
+        params_frame.columnconfigure(0, weight=1)
+        params_frame.columnconfigure(1, weight=1)
 
-        self.start_btn = ttk.Button(controls_frame, text="START PROCESSING", command=self.start_process, cursor="hand2")
-        self.start_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+        # --- RIGHT COLUMN (Logs) ---
+        right_col = ttk.Frame(content_frame)
+        right_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self.stop_btn = ttk.Button(controls_frame, text="STOP", command=self.stop_process, style="Stop.TButton", state=tk.DISABLED, cursor="hand2")
-        self.stop_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 0))
-
-        # --- LOGGING ---
-        log_frame = ttk.LabelFrame(main_container, text="  Execution Log  ", padding="10")
+        # Log Area
+        log_frame = ttk.LabelFrame(right_col, text="  Execution Log  ", padding="10")
         log_frame.pack(fill=tk.BOTH, expand=True)
 
         self.log_area = scrolledtext.ScrolledText(
             log_frame, 
-            height=10, 
             state='disabled', 
             bg=self.colors["text_bg"], 
             fg=self.colors["fg"],
-            insertbackground="white",
+            insertbackground="black",
             font=("Consolas", 9),
-            relief="flat",
+            relief="solid",
+            borderwidth=2,
             padx=10,
             pady=10
         )
@@ -468,6 +752,13 @@ class FluentApp:
         self.log_area.see(tk.END)
         self.log_area.configure(state='disabled')
 
+    def update_timer(self):
+        if self.is_running and self.start_time:
+            elapsed = int(time.time() - self.start_time)
+            formatted = str(datetime.timedelta(seconds=elapsed))
+            self.time_label.config(text=f"Run Time: {formatted}")
+            self.root.after(1000, self.update_timer)
+
     def get_config(self):
         try:
             config = {
@@ -481,6 +772,9 @@ class FluentApp:
                 "velocity": float(self.param_vars["velocity"].get()),
                 "iterations": int(self.param_vars["iterations"].get()),
                 "n_cores": int(self.param_vars["n_cores"].get()),
+                "chord": float(self.param_vars["chord"].get()),
+                "area": float(self.param_vars["area"].get()),
+                "ar": float(self.param_vars["ar"].get()) if self.param_vars["ar"].get() else None,
             }
             return config
         except ValueError as e:
@@ -498,6 +792,10 @@ class FluentApp:
         self.log_area.delete(1.0, tk.END)
         self.log_area.configure(state='disabled')
         
+        self.start_time = time.time()
+        self.is_running = True
+        self.update_timer()
+        
         self.logic = FluentAutomationLogic(config, self.log)
         
         self.thread = threading.Thread(target=self._run_thread)
@@ -509,6 +807,7 @@ class FluentApp:
         self.root.after(0, self._process_finished)
 
     def _process_finished(self):
+        self.is_running = False
         self.start_btn.config(state=tk.NORMAL)
         self.stop_btn.config(state=tk.DISABLED)
         messagebox.showinfo("Done", "Processing finished!")
@@ -518,6 +817,18 @@ class FluentApp:
             self.logic.stop_event.set()
             self.log("Stopping... please wait for current step to finish.")
             self.stop_btn.config(state=tk.DISABLED)
+
+    def show_plots(self):
+        config = self.get_config()
+        if not config:
+            messagebox.showwarning("Config Error", "Please check configuration paths first.")
+            return
+
+        # Ensure we have a logic instance to use for parsing
+        if not hasattr(self, 'logic') or self.logic is None:
+             self.logic = FluentAutomationLogic(config, self.log)
+
+        PlotDashboard(self.root, config["output_dir"], self.logic)
 
 if __name__ == "__main__":
     root = tk.Tk()

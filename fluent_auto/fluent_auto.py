@@ -9,10 +9,10 @@ import signal
 
 
 # ========================== CONFIGURATION ==========================
-FLUENT_PATH = r"D:\Programi\ANSYS Inc\ANSYS Student\v252\fluent\ntbin\win64\fluent.exe"  # adjust version if needed
-BASE_CASE = r"D:/ADUM/Aoa/Aoa_500k/Aoa_500k.cas.h5"
-OUTPUT_DIR = Path(r"D:\ADUM\Aoa\Aoa_500k\data_500k")
-JOURNAL_DIR = Path(r"D:\ADUM\Aoa\Aoa_Auto\journals")
+FLUENT_PATH = r""  # adjust version if needed
+BASE_CASE = r""
+OUTPUT_DIR = Path(r"")
+JOURNAL_DIR = Path(r"")
 N_CORES = 4
 ITERATIONS = 4
 VELOCITY = 20.0
