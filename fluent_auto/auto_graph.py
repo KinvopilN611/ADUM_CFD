@@ -59,7 +59,7 @@ except ImportError:
 class AutoGraphApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Auto Graph - Multi-Data Plotter & Analysis")
+        self.root.title("Auto Graph")
         self.root.geometry("1400x900")
         
         self.loaded_data = {} # Path -> DataFrame
@@ -744,9 +744,9 @@ class AutoGraphApp:
             df_sorted["Eff"] = df_sorted.apply(lambda row: row["CL"]/row["CD"] if row["CD"] != 0 else 0, axis=1)
             
             if graph_type == "CL-Vel":
-                ax.plot(df_sorted["Velocity"], df_sorted["CL"], marker=marker, linestyle='-', color=color, label=label)
+                ax.plot(df_sorted["Velocity"], df_sorted["CL"], marker=marker, linestyle='-', linewidth=1, color=color, label=label)
             elif graph_type == "CD-Vel":
-                ax.plot(df_sorted["Velocity"], df_sorted["CD"], marker=marker, linestyle='-', color=color, label=label)
+                ax.plot(df_sorted["Velocity"], df_sorted["CD"], marker=marker, linestyle='-', linewidth=1, color=color, label=label)
 
     def open_full_screen_graph(self, graph_type):
         new_window = tk.Toplevel(self.root)
