@@ -177,10 +177,8 @@ class AutoGraphApp:
         plot_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
         
         self.fig_vel = Figure(figsize=(10, 8), dpi=100)
-        self.ax_v1 = self.fig_vel.add_subplot(221) # CL vs Velocity
-        self.ax_v2 = self.fig_vel.add_subplot(222) # CD vs Velocity
-        self.ax_v3 = self.fig_vel.add_subplot(223) # Eff vs Velocity
-        self.ax_v4 = self.fig_vel.add_subplot(224) # Empty or other
+        self.ax_v1 = self.fig_vel.add_subplot(211) # CL vs Velocity
+        self.ax_v2 = self.fig_vel.add_subplot(212) # CD vs Velocity
         
         self.fig_vel.tight_layout(pad=4.0)
         
@@ -630,21 +628,17 @@ class AutoGraphApp:
         # Add legends
         self.ax1.legend()
         self.ax2.legend()
-        self.ax3.legend()
-        self.ax4.legend()
+        
         
         self.canvas.draw()
         
         # Update Velocity Plots
         self.draw_velocity_graph(self.ax_v1, "CL-Vel")
         self.draw_velocity_graph(self.ax_v2, "CD-Vel")
-        self.draw_velocity_graph(self.ax_v3, "Eff-Vel")
-        self.ax_v4.clear() # Clear unused for now
-        self.ax_v4.axis('off')
+        
         
         self.ax_v1.legend()
         self.ax_v2.legend()
-        self.ax_v3.legend()
         
         self.canvas_vel.draw()
 
@@ -676,10 +670,7 @@ class AutoGraphApp:
             ax.set_title("Drag vs Velocity")
             ax.set_xlabel("Velocity (m/s)")
             ax.set_ylabel("$C_D$")
-        elif graph_type == "Eff-Vel":
-            ax.set_title("Efficiency vs Velocity")
-            ax.set_xlabel("Velocity (m/s)")
-            ax.set_ylabel("$L/D$")
+        
             
         ax.grid(True)
         
@@ -753,11 +744,9 @@ class AutoGraphApp:
             df_sorted["Eff"] = df_sorted.apply(lambda row: row["CL"]/row["CD"] if row["CD"] != 0 else 0, axis=1)
             
             if graph_type == "CL-Vel":
-                ax.plot(df_sorted["Velocity"], df_sorted["CL"], marker=marker, color=color, label=label)
+                ax.plot(df_sorted["Velocity"], df_sorted["CL"], marker=marker, linestyle='-', color=color, label=label)
             elif graph_type == "CD-Vel":
-                ax.plot(df_sorted["Velocity"], df_sorted["CD"], marker=marker, color=color, label=label)
-            elif graph_type == "Eff-Vel":
-                ax.plot(df_sorted["Velocity"], df_sorted["Eff"], marker=marker, color=color, label=label)
+                ax.plot(df_sorted["Velocity"], df_sorted["CD"], marker=marker, linestyle='-', color=color, label=label)
 
     def open_full_screen_graph(self, graph_type):
         new_window = tk.Toplevel(self.root)
