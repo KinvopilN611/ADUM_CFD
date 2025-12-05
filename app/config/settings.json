@@ -1,0 +1,15 @@
+{
+    "fluent_path": "D:\\Programi\\ANSYS Inc\\ANSYS Student\\v252\\fluent\\ntbin\\win64\\fluent.exe",
+    "cases_dir": "D:\\ADUM\\Aoa\\23_11_2025",
+    "output_dir": "D:\\ADUM\\Aoa\\23_11_2025\\data",
+    "journal_dir": "D:\\ADUM\\Aoa\\23_11_2025\\journal",
+    "min_aoa": -5.0,
+    "max_aoa": 25.0,
+    "n_angles": 31,
+    "velocity": 20.0,
+    "iterations": 150,
+    "n_cores": 4,
+    "chord": 0.4,
+    "area": 0.3878871,
+    "ar": null
+}
