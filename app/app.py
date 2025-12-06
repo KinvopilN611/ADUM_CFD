@@ -12,7 +12,14 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from journaling.journal_generator import generate_aoa_journal, generate_vs_journal
 from automation.fluent_runner import run_fluent
 from extraction.data_extractor import process_folder, run_stall_detection, parse_force_report
-from visualization.plotter import plot_aoa_sweep, plot_velocity_sweep
+from visualization.plotter import plot_aoa_sweep, plot_velocity_sweep, plot_richardson, plot_residuals
+from analysis.richardson import calculate_richardson
+from automation.output_parser import FluentOutputParser
+
+# ... (rest of imports)
+
+# ... (rest of app code until Tab 3)
+
 
 # Load Settings
 SETTINGS_PATH = Path("config/settings.json")
@@ -32,7 +39,7 @@ st.sidebar.header("Configuration")
 
 # Initialize session state for paths if not exists
 if 'fluent_path' not in st.session_state:
-    st.session_state['fluent_path'] = settings.get("fluent_path", "")
+    st.session_state['fluent_path'] = settings.get("fluent_path", "D:\\Programi\\ANSYS Inc\\ANSYS Student\\v252\\fluent\\ntbin\\win64\\fluent.exe")
 if 'case_file' not in st.session_state:
     st.session_state['case_file'] = ""
 if 'output_dir' not in st.session_state:
@@ -49,7 +56,7 @@ with col2:
             st.error(f"Error: {err}")
         elif path:
             st.session_state['fluent_path'] = path
-            st.rerun()
+
 with col1:
     # Use key='fluent_path' so it binds directly to the session state variable we update
     st.text_input("Fluent Executable", key="fluent_path")
@@ -63,7 +70,7 @@ with col2:
             st.error(f"Error: {err}")
         elif path:
             st.session_state['case_file'] = path
-            st.rerun()
+
 with col1:
     st.text_input("Case File (.cas)", key="case_file")
 
@@ -76,7 +83,6 @@ with col2:
             st.error(f"Error: {err}")
         elif path:
             st.session_state['output_dir'] = path
-            st.rerun()
 with col1:
     st.text_input("Output Directory", key="output_dir")
 
@@ -89,7 +95,6 @@ with col2:
             st.error(f"Error: {err}")
         elif path:
             st.session_state['journal_dir'] = path
-            st.rerun()
 with col1:
     st.text_input("Journal Directory", key="journal_dir")
 
@@ -100,15 +105,15 @@ if mode == "AoA Sweep":
     n_angles = st.sidebar.number_input("N Angles", value=settings.get("n_angles", 31))
     velocity = st.sidebar.number_input("Velocity (m/s)", value=settings.get("velocity", 20.0))
 else:
-    min_vel = st.sidebar.number_input("Min Velocity", value=10.0)
-    max_vel = st.sidebar.number_input("Max Velocity", value=50.0)
-    n_vel = st.sidebar.number_input("N Velocities", value=5)
-    angle = st.sidebar.number_input("Angle of Attack (deg)", value=0.0)
+    min_vel = st.sidebar.number_input("Min Velocity", value=settings.get("min_vel", 2.0))
+    max_vel = st.sidebar.number_input("Max Velocity", value=settings.get("max_vel", 20.0))
+    n_vel = st.sidebar.number_input("N Velocities", value=settings.get("n_vel", 10))
+    angle = st.sidebar.number_input("Angle of Attack (deg)", value=settings.get("angle", 0.0))
 
 iterations = st.sidebar.number_input("Iterations", value=settings.get("iterations", 150))
 n_cores = st.sidebar.number_input("Cores", value=settings.get("n_cores", 4))
-area = st.sidebar.number_input("Ref Area", value=settings.get("area", 0.3889))
-length = st.sidebar.number_input("Ref Length", value=settings.get("chord", 0.4))
+area = st.sidebar.number_input("Ref Area", value=settings.get("area", 0.3889), format="%.4f")
+length = st.sidebar.number_input("Ref Length", value=settings.get("chord", 0.4), format="%.4f")
 
 # Access paths from session state
 # Since we used the keys in text_input, the session state is automatically updated if user types
@@ -119,7 +124,7 @@ output_dir = st.session_state['output_dir']
 journal_dir = st.session_state['journal_dir']
 
 # Main Area
-tab1, tab2 = st.tabs(["Simulation Control", "Results & Analysis"])
+tab1, tab2, tab3 = st.tabs(["Simulation Control", "Results & Analysis", "Richardson Extrapolation"])
 
 with tab1:
     st.subheader("Run Simulation")
@@ -171,23 +176,55 @@ with tab1:
                     
                     # 2. Run Fluent
                     st.info("Running Fluent... (Check logs below)")
-                    log_placeholder = st.empty()
+                    
+                    # Layout for monitoring
+                    monitor_col1, monitor_col2 = st.columns([1, 2])
+                    with monitor_col1:
+                        st.markdown("**Live Log**")
+                        log_placeholder = st.empty()
+                    with monitor_col2:
+                         st.markdown("**Residuals**")
+                         residual_plot_placeholder = st.empty()
+                    
                     logs = []
+                    parser = FluentOutputParser()
+                    residuals_data = [] # List of dicts
                     
                     try:
                         for line in run_fluent(journal_path, fluent_path, n_cores):
                             logs.append(line)
-                            # Update log window every few lines to avoid UI freeze
+                            
+                            # Update log window every few lines
                             if len(logs) % 10 == 0:
-                                log_placeholder.code("\n".join(logs[-20:])) # Show last 20 lines
-                            # Plotting
-                            df = process_folder(output_dir)
-                            if mode == "AoA Sweep":
-                                fig = plot_aoa_sweep(df)
-                                st.plotly_chart(fig, use_container_width=True)
-                            else:
-                                fig = plot_velocity_sweep(df)
-                                st.plotly_chart(fig, use_container_width=True)
+                                log_placeholder.code("\n".join(logs[-20:]))
+                            
+                            # Parse Residuals
+                            data_row = parser.parse_line(line)
+                            if data_row:
+                                residuals_data.append(data_row)
+                                # Update Plot every X iterations to save performance
+                                if len(residuals_data) % 5 == 0:
+                                    df_res = pd.DataFrame(residuals_data)
+                                    fig_res = plot_residuals(df_res)
+                                    residual_plot_placeholder.plotly_chart(fig_res, use_container_width=True, key=f"res_{len(residuals_data)}")
+
+                            # Plotting Results (AoA/Velocity) - Check output folder occassionally
+                            if len(logs) % 50 == 0:
+                                df = process_folder(output_dir)
+                                if mode == "AoA Sweep":
+                                    fig = plot_aoa_sweep(df)
+                                else:
+                                    fig = plot_velocity_sweep(df)
+                                # We don't display it here to avoid cluttering monitored stream, 
+                                # results are in Tab 2 anyway or we can add a placeholder.
+                                # For now, let's keep it simple.
+
+                        # Final Update
+                        log_placeholder.code("\n".join(logs[-20:]))
+                        if residuals_data:
+                             df_res = pd.DataFrame(residuals_data)
+                             fig_res = plot_residuals(df_res)
+                             residual_plot_placeholder.plotly_chart(fig_res, use_container_width=True, key="res_final")
                         
                         st.success("Fluent simulation completed!")
                         
@@ -262,3 +299,60 @@ with tab2:
         else:
             fig = plot_velocity_sweep(df_combined)
             st.plotly_chart(fig, use_container_width=True)
+
+with tab3:
+    st.subheader("Richardson Extrapolation & Grid Convergence")
+    st.markdown("""
+    Perform a **Grid Convergence Study** using results from Coarse, Medium, and Fine meshes.
+    Enter the **Number of Cells** and the **Result Value** (e.g., $C_L$ or $C_D$) for each.
+    """)
+    
+    col_dim, col_dummy = st.columns([1, 3])
+    with col_dim:
+        dimension = st.radio("Simulation Dimension", [2, 3], index=1, help="2 for 2D airfoils, 3 for 3D wings")
+    
+    col_c, col_m, col_f = st.columns(3)
+    
+    with col_c:
+        st.markdown("### Coarse Mesh")
+        n_c = st.number_input("Cells (Coarse)", min_value=1, value=100000, step=1000, key="n_coarse")
+        v_c = st.number_input("Value (Coarse)", value=0.0, format="%.6f", key="v_coarse")
+        
+    with col_m:
+        st.markdown("### Medium Mesh")
+        n_m = st.number_input("Cells (Medium)", min_value=1, value=200000, step=1000, key="n_medium")
+        v_m = st.number_input("Value (Medium)", value=0.0, format="%.6f", key="v_medium")
+
+    with col_f:
+        st.markdown("### Fine Mesh")
+        n_f = st.number_input("Cells (Fine)", min_value=1, value=400000, step=1000, key="n_fine")
+        v_f = st.number_input("Value (Fine)", value=0.0, format="%.6f", key="v_fine")
+        
+    if st.button("Calculate Convergence"):
+        if n_f <= n_m or n_m <= n_c:
+            st.warning("Ensure cell counts follow: Fine > Medium > Coarse")
+        else:
+            results = calculate_richardson(n_f, v_f, n_m, v_m, n_c, v_c, dimension)
+            
+            if "error" in results:
+                st.error(f"Error: {results['error']}")
+            elif "warning" in results:
+                st.warning(results['warning'])
+            else:
+                st.success("Calculation Successful")
+                
+                # Metrics
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Order of Accuracy (p)", f"{results['p']:.4f}")
+                c2.metric("Extrapolated Value", f"{results['extrapolated']:.6f}")
+                c3.metric("GCI (Fine)", f"{results['gci_fine']:.2f} %")
+                c4.metric("Asymptotic Range", f"{results['alpha']:.4f}", help="Should be close to 1.0")
+                
+                st.markdown("---")
+                st.latex(r"f_{exact} \approx f_{fine} + \frac{f_{fine} - f_{medium}}{r_{21}^p - 1}")
+                st.info(f"Refinement Ratio (Fine/Medium): {results['r21']:.2f} | (Medium/Coarse): {results['r32']:.2f}")
+
+                # Visualization
+                fig = plot_richardson(n_c, v_c, n_m, v_m, n_f, v_f, results['extrapolated'], dimension)
+                st.plotly_chart(fig, use_container_width=True)
+    

@@ -66,7 +66,7 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
             ""
         ]
 
-    lines.append(f'(ti-menu-load-string "file/write-case-data {case_path.as_posix()}")')
+    lines.append(f'(ti-menu-load-string "file/write-data {case_path.as_posix()}")')
     lines.append("(exit)") # Ensure exit
 
     journal_path.write_text("\n".join(lines))
@@ -168,7 +168,6 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
             f'(ti-menu-load-string "solve/iterate {iterations}")',
             f'(ti-menu-load-string "report/forces/wall-forces yes {report_cos:.3f} 0 {report_sin:.3f} yes {cd_file.as_posix()}")',
             f'(ti-menu-load-string "report/forces/wall-forces yes {-report_sin:.3f} 0 {report_cos:.3f} yes {cl_file.as_posix()}")',
-            f'(ti-menu-load-string "report/surface-integrals area-weighted-avg fluid:1 wing y-plus yes {yplus_file.as_posix()}")',
             ""
         ]
 

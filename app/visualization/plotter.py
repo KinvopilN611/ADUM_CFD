@@ -19,7 +19,7 @@ def plot_aoa_sweep(df, show_stall=False, stall_angle=None):
         rows=2, cols=2,
         subplot_titles=("Lift Curve (CL vs AoA)", "Drag Polar (CL vs CD)", 
                         "Drag Curve (CD vs AoA)", "Efficiency (L/D vs AoA)"),
-        vertical_spacing=0.1,
+        vertical_spacing=0.2,
         horizontal_spacing=0.1
     )
     
@@ -116,4 +116,98 @@ def plot_velocity_sweep(df):
     fig.update_xaxes(title_text="Velocity (m/s)", row=2, col=1)
     fig.update_yaxes(title_text="CD", row=2, col=1)
 
+    return fig
+
+def plot_richardson(n_c, v_c, n_m, v_m, n_f, v_f, extrapolated, dimension=2):
+    """
+    Plots the Grid Convergence Study: Result Value vs Grid Spacing (h).
+    h is approximated as (1/N)^(1/D).
+    """
+    import numpy as np
+    
+    # Calculate representative grid spacing h
+    # We normalize so fine grid h_fine is relative, but absolute 1/N^(1/D) is fine for plotting
+    def get_h(n):
+        return (1.0 / n) ** (1.0 / dimension)
+    
+    h_c = get_h(n_c)
+    h_m = get_h(n_m)
+    h_f = get_h(n_f)
+    h_ext = 0.0
+    
+    # Data for plotting
+    h_vals = [h_ext, h_f, h_m, h_c]
+    v_vals = [extrapolated, v_f, v_m, v_c]
+    labels = ["Extrapolated (h=0)", "Fine", "Medium", "Coarse"]
+    colors = ["red", "blue", "blue", "blue"]
+    symbols = ["star", "circle", "circle", "circle"]
+    sizes = [15, 10, 10, 10]
+    
+    fig = go.Figure()
+    
+    # Add points
+    fig.add_trace(go.Scatter(
+        x=h_vals, y=v_vals,
+        mode='markers+text',
+        name='Grid Points',
+        text=labels,
+        textposition="top center",
+        marker=dict(size=sizes, color=colors, symbol=symbols)
+    ))
+    
+    # Add trend line (Dash) - simple connection
+    fig.add_trace(go.Scatter(
+        x=h_vals, y=v_vals,
+        mode='lines',
+        name='Convergence Trend',
+        line=dict(color='gray', dash='dash'),
+        hoverinfo='skip'
+    ))
+    
+    fig.update_layout(
+        title="Grid Convergence (Richardson Extrapolation)",
+        xaxis_title=f"Grid Spacing Parameter h ~ (1/N)^(1/{dimension})",
+        yaxis_title="Result Value",
+        template="plotly_dark",
+        showlegend=True
+    )
+    
+    # Reverse X axis? Usually h=0 is on left.
+    # X axis starts at 0.
+    fig.update_xaxes(range=[0, h_c * 1.1])
+    
+    return fig
+
+def plot_residuals(df_residuals):
+    """
+    Plots the residual history.
+    Expects df_residuals to have 'iter' column and residual columns.
+    """
+    if df_residuals.empty or 'iter' not in df_residuals.columns:
+        return go.Figure()
+
+    fig = go.Figure()
+    
+    # Iterate over columns, skipping 'iter'
+    for col in df_residuals.columns:
+        if col == 'iter':
+            continue
+        
+        fig.add_trace(go.Scatter(
+            x=df_residuals['iter'], 
+            y=df_residuals[col],
+            mode='lines',
+            name=col
+        ))
+        
+    fig.update_layout(
+        title="Simulation Residuals",
+        xaxis_title="Iteration",
+        yaxis_title="Residual (Log Scale)",
+        yaxis_type="log",
+        template="plotly_dark",
+        height=400,
+        margin=dict(l=20, r=20, t=40, b=20)
+    )
+    
     return fig
