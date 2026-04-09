@@ -1,0 +1,11 @@
+Python version: 3.12.7 (tags/v3.12.7:0b05ead, Oct  1 2024, 03:06:41) [MSC v.1941 64 bit (AMD64)]
+sys.path: ['C:\\Users\\Uporabnik\\Downloads\\OpenVSP-3.47.0-win64\\python\\openvsp', 'C:\\Users\\Uporabnik\\Downloads\\OpenVSP-3.47.0-win64\\python\\openvsp_config', 'C:\\Users\\Uporabnik\\Downloads\\OpenVSP-3.47.0-win64\\python', 'C:\\Users\\Uporabnik\\Documents\\ADUM\\Code\\parametric_CAD', 'C:\\Users\\Uporabnik\\AppData\\Local\\Programs\\Python\\Python312\\python312.zip', 'C:\\Users\\Uporabnik\\AppData\\Local\\Programs\\Python\\Python312\\DLLs', 'C:\\Users\\Uporabnik\\AppData\\Local\\Programs\\Python\\Python312\\Lib', 'C:\\Users\\Uporabnik\\AppData\\Local\\Programs\\Python\\Python312', 'C:\\Users\\Uporabnik\\AppData\\Roaming\\Python\\Python312\\site-packages', 'C:\\Users\\Uporabnik\\AppData\\Local\\Programs\\Python\\Python312\\Lib\\site-packages']
+
+Traceback (most recent call last):
+  File "C:\Users\Uporabnik\Documents\ADUM\Code\parametric_CAD\parametric_CAD_baseline.py", line 20, in <module>
+    import openvsp as vsp
+  File "C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64\python\openvsp\openvsp\__init__.py", line 45, in <module>
+    from .vsp import *
+  File "C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64\python\openvsp\openvsp\vsp.py", line 10, in <module>
+    from . import _vsp
+ImportError: DLL load failed while importing _vsp: The specified module could not be found.

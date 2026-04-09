@@ -1,0 +1,168 @@
+import os
+
+class Extractor:
+    def __init__(self, case_dir):
+        self.case_dir = case_dir
+        
+    def get_force_coeffs(self):
+        """
+        Parses postProcessing/forceCoeffs/0/forceCoeffs.dat
+        Returns a dictionary with 'Cd', 'Cl', 'Cm'.
+        """
+        base_pp = os.path.join(self.case_dir, "postProcessing", "forceCoeffs")
+        if not os.path.exists(base_pp):
+            print(f"[Extractor] postProcessing not found at {base_pp}")
+            return None
+            
+        # Find time directory (usually '0')
+        times = sorted([d for d in os.listdir(base_pp) if os.path.isdir(os.path.join(base_pp, d))])
+        if not times:
+            print(f"[Extractor] No time directories found in {base_pp}")
+            return None
+        
+        # Use latest start time found (usually just one)
+        latest_time_dir = times[-1]
+        
+        # Try potential filenames
+        filenames = ["coefficient.dat", "forceCoeffs.dat"]
+        dat_file = None
+        for fn in filenames:
+            temp_path = os.path.join(base_pp, latest_time_dir, fn)
+            if os.path.exists(temp_path):
+                dat_file = temp_path
+                break
+        
+        if not dat_file:
+            print(f"[Extractor] No data file found in postProcessing. Trying time folders fallback...")
+            fallback_res = self.get_force_coeffs_from_time_folders()
+            if fallback_res:
+                return fallback_res
+            return None
+            
+        try:
+            with open(dat_file, "r") as f:
+                lines = f.readlines()
+                
+            # Filter valid data lines
+            data_lines = [l.strip() for l in lines if l.strip() and not l.startswith("#")]
+            header_lines = [l.strip() for l in lines if l.strip().startswith("#")]
+            
+            if not data_lines:
+                print(f"[Extractor] No data lines found in {dat_file}")
+                return None
+            
+            # Determine indices from header if possible
+            # Standard header: # Time    Cm    Cd    Cl    ...
+            # v2012 header: # Time Cd Cs Cl CmRoll CmPitch CmYaw ...
+            idx_map = {'Time': 0, 'Cd': 1, 'Cl': 2, 'Cm': 3} # Very basic default
+            
+            if header_lines:
+                # Find the line that actually contains column names
+                # Usually it's the one starting with "# Time" or "#Time"
+                header_line = ""
+                for hl in reversed(header_lines):
+                    if "Time" in hl and ("Cd" in hl or "Cl" in hl):
+                        header_line = hl
+                        break
+                
+                if header_line:
+                    cols = header_line.replace('#', '').strip().split()
+                    found_map = {}
+                    for i, col in enumerate(cols):
+                        # Support various naming conventions
+                        if col.lower() == 'time': found_map['Time'] = i
+                        elif col.lower() == 'cd': found_map['Cd'] = i
+                        elif col.lower() == 'cl': found_map['Cl'] = i
+                        elif col.lower() in ['cm', 'cmpitch']: found_map['Cm'] = i
+                    
+                    if len(found_map) >= 3:
+                        idx_map = found_map
+            
+            # Get last line
+            last_line = data_lines[-1]
+            parts = last_line.split()
+            
+            # Remove parentheses if present
+            parts = [p.replace('(', '').replace(')', '') for p in parts]
+
+            if len(parts) <= max(idx_map.values()):
+                print(f"[Extractor] Insufficient columns in last line: {last_line}")
+                return None
+                
+            return {
+                "Time": float(parts[idx_map['Time']]),
+                "Cm": float(parts[idx_map.get('Cm', 1)]), # Fallback to index 1 if Cm not found
+                "Cd": float(parts[idx_map['Cd']]),
+                "Cl": float(parts[idx_map['Cl']]),
+                "ResultTime": float(parts[idx_map['Time']])
+            }
+            
+        except Exception as e:
+            print(f"[Extractor] Error parsing {dat_file}: {e}")
+            return None
+
+
+    def get_force_coeffs_from_time_folders(self):
+        """
+        Fallback: Parses <time>/uniform/functionObjects/functionObjectProperties
+        """
+        # Find all numeric directories
+        time_dirs = []
+        for d in os.listdir(self.case_dir):
+            if os.path.isdir(os.path.join(self.case_dir, d)) and d.replace('.', '', 1).isdigit():
+                time_dirs.append(d)
+        
+        if not time_dirs:
+            return None
+            
+        time_dirs.sort(key=float)
+        
+        # Check from latest backwards
+        for t in reversed(time_dirs):
+            fpath = os.path.join(self.case_dir, t, "uniform", "functionObjects", "functionObjectProperties")
+            if os.path.exists(fpath):
+                try:
+                    with open(fpath, "r") as f:
+                        content = f.read()
+                    
+                    # Very crude parsing of OpenFOAM dict
+                    res = {"Time": float(t), "ResultTime": float(t)}
+                    
+                    # Look for scalar blocks
+                    import re
+                    # Look for Cd, Cl, CmPitch in the results block
+                    # Pattern example: Cd              0.02431852131901218;
+                    for key, search_key in [("Cd", "Cd"), ("Cl", "Cl"), ("Cm", "CmPitch")]:
+                        match = re.search(rf"\b{search_key}\s+([-+]?[\d.eE+-]+);", content)
+                        if match:
+                            res[key] = float(match.group(1))
+                    
+                    if "Cd" in res and "Cl" in res:
+                        if "Cm" not in res: res["Cm"] = 0.0 # Default if CmPitch not found
+                        # print(f"[Extractor] Found values in fallback {fpath}: {res}")
+                        return res
+                except Exception as e:
+                    print(f"[Extractor] Error parsing fallback {fpath}: {e}")
+                    
+        return None
+
+
+def extract_coefficients(case_dir, latest_time=True):
+    """
+    Top-level wrapper for Extractor to match the integration signature.
+    Returns: {'CL': [val], 'CD': [val], 'Cm': [val]}
+    """
+    ext = Extractor(case_dir)
+    res = ext.get_force_coeffs()
+    if res:
+        return {
+            'CL': [res['Cl']],
+            'CD': [res['Cd']],
+            'Cm': [res['Cm']]
+        }
+    # Return defaults on failure
+    return {
+        'CL': [0.0],
+        'CD': [0.0],
+        'Cm': [0.0]
+    }

@@ -1,0 +1,32 @@
+wing_e53e1827
+#Mach
+0.0
+#IYsym   IZsym   Zsym
+ 1       0       0.0
+#Sref    Cref    Bref
+0.387887  0.208181  1.863221
+#Xref    Yref    Zref
+0.0      0.0     0.0
+#
+# Main Wing
+SURFACE
+Wing
+#Nchordwise  Cspace  Nspanwise  Sspace
+12           1.0     20         1.0
+
+ANGLE
+0.0
+#
+# Root section
+SECTION
+#Xle    Yle      Zle    Chord   Ainc
+0.0     0.000000  0.0    0.249682  0.0000
+AFILE
+wing_e53e1827_root.dat
+#
+# Tip section
+SECTION
+#Xle    Yle      Zle    Chord   Ainc
+0.103191  0.931611  0.048824  0.166680  -4.4237
+AFILE
+wing_e53e1827_tip.dat

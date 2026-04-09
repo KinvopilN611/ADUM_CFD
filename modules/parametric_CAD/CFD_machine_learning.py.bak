@@ -1,0 +1,308 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import Matern, ConstantKernel, WhiteKernel
+from scipy.optimize import minimize, differential_evolution
+from scipy.stats import norm
+import warnings
+from sklearn.exceptions import ConvergenceWarning
+
+# Suppress convergence warnings from GP
+warnings.filterwarnings("ignore", category=ConvergenceWarning)
+from scipy.stats import qmc
+
+class WingOptimizer:
+    """
+    Bayesian optimization for wing design using Gaussian Processes
+    """
+    def __init__(self, param_bounds, param_names):
+        """
+        param_bounds: list of (min, max) tuples for each design parameter
+        param_names: list of parameter names for interpretability
+        """
+        self.bounds = np.array(param_bounds)
+        self.param_names = param_names
+        self.n_params = len(param_bounds)
+        
+        # Storage for evaluated designs
+        self.X_observed = []  # Design parameters
+        self.y_observed = {}  # Performance metrics
+        
+        # Separate GP for each output metric
+        self.gp_models = {}
+        self.metrics = ['CLmax', 'L_D_max', 'alpha_stall', 'CL0', 'Cm_cruise']
+        
+        # Initialize GP models
+        for metric in self.metrics:
+            # Matern kernel often works better than RBF for engineering
+            # Use Matern kernel + Constant + White noise
+            kernel = ConstantKernel(1.0, (1e-3, 1e3)) * Matern(
+                length_scale=np.ones(self.n_params), # Changed from self.X_train.shape[1] to self.n_params
+                length_scale_bounds=(1e-2, 1e4),
+                nu=1.5 # Changed from 2.5 to 1.5
+            ) + WhiteKernel(noise_level=1e-3, noise_level_bounds=(1e-5, 1e-1)) # Added WhiteKernel
+            
+            self.gp_models[metric] = GaussianProcessRegressor(
+                kernel=kernel,
+                n_restarts_optimizer=10,
+                alpha=1e-6,  # Noise level
+                normalize_y=True
+            )
+    
+    def initial_sampling(self, n_samples=50):
+        """
+        Generate initial design samples using Latin Hypercube
+        Returns array of design parameters to evaluate with CFD
+        """
+        sampler = qmc.LatinHypercube(d=self.n_params)
+        unit_samples = sampler.random(n=n_samples)
+        
+        # Scale to parameter bounds
+        samples = qmc.scale(unit_samples, self.bounds[:, 0], self.bounds[:, 1])
+        
+        return samples
+    
+    def add_observations(self, X_new, y_new):
+        """
+        Add CFD results to training data
+        
+        X_new: array of shape (n_samples, n_params) - design parameters
+        y_new: dict with keys ['CLmax', 'L_D_max', ...] 
+               each value is array of shape (n_samples,)
+        """
+        if len(self.X_observed) == 0:
+            self.X_observed = X_new
+            self.y_observed = y_new
+        else:
+            self.X_observed = np.vstack([self.X_observed, X_new])
+            for metric in self.metrics:
+                self.y_observed[metric] = np.concatenate([
+                    self.y_observed[metric], 
+                    y_new[metric]
+                ])
+        
+        # Retrain all GP models
+        print("Training Gaussian Process models...")
+        for metric in self.metrics:
+            self.gp_models[metric].fit(self.X_observed, self.y_observed[metric])
+            score = self.gp_models[metric].score(self.X_observed, self.y_observed[metric])
+            print(f"  {metric}: R² = {score:.4f}")
+    
+    def predict(self, X, return_std=True):
+        """
+        Predict performance metrics for design parameters X
+        
+        Returns: dict of predictions and uncertainties for each metric
+        """
+        predictions = {}
+        
+        if X.ndim == 1:
+            X = X.reshape(1, -1)
+        
+        for metric in self.metrics:
+            if return_std:
+                mean, std = self.gp_models[metric].predict(X, return_std=True)
+                predictions[metric] = {'mean': mean, 'std': std}
+            else:
+                mean = self.gp_models[metric].predict(X, return_std=False)
+                predictions[metric] = {'mean': mean}
+        
+        return predictions
+    
+    def acquisition_function(self, X, method='EI', xi=0.01):
+        """
+        Acquisition function for Bayesian optimization
+        
+        method: 'EI' (Expected Improvement), 'UCB' (Upper Confidence Bound),
+                'PI' (Probability of Improvement)
+        """
+        if X.ndim == 1:
+            X = X.reshape(1, -1)
+        
+        # Define multi-objective: maximize CLmax and L/D
+        # You can adjust weights based on priorities
+        weights = {'CLmax': 0.5, 'L_D_max': 0.5}
+        
+        acquisition_value = 0
+        
+        for metric, weight in weights.items():
+            pred = self.gp_models[metric].predict(X, return_std=True)
+            mean, std = pred[0][0], pred[1][0]
+            
+            if method == 'UCB':
+                # Upper Confidence Bound
+                kappa = 2.0  # Exploration parameter
+                acquisition_value += weight * (mean + kappa * std)
+                
+            elif method == 'EI':
+                # Expected Improvement
+                y_best = np.max(self.y_observed[metric])
+                Z = (mean - y_best - xi) / (std + 1e-9)
+                
+                from scipy.stats import norm
+                ei = (mean - y_best - xi) * norm.cdf(Z) + std * norm.pdf(Z)
+                acquisition_value += weight * ei
+                
+            elif method == 'PI':
+                # Probability of Improvement
+                y_best = np.max(self.y_observed[metric])
+                Z = (mean - y_best - xi) / (std + 1e-9)
+                
+                from scipy.stats import norm
+                pi = norm.cdf(Z)
+                acquisition_value += weight * pi
+        
+        return -acquisition_value  # Negative because we minimize
+    
+    def suggest_next_sample(self, method='EI', n_restarts=25):
+        """
+        Use acquisition function to suggest next design to evaluate
+        """
+        best_acquisition = np.inf
+        best_x = None
+        
+        # Multi-start optimization of acquisition function
+        for _ in range(n_restarts):
+            # Random starting point
+            x0 = np.random.uniform(self.bounds[:, 0], self.bounds[:, 1])
+            
+            # Optimize acquisition function
+            result = minimize(
+                lambda x: self.acquisition_function(x, method=method),
+                x0,
+                bounds=self.bounds,
+                method='L-BFGS-B'
+            )
+            
+            if result.fun < best_acquisition:
+                best_acquisition = result.fun
+                best_x = result.x
+        
+        return best_x
+    
+    def optimize(self, objective_weights=None, constraints=None):
+        """
+        Find optimal design using trained GP models
+        
+        objective_weights: dict like {'CLmax': 0.4, 'L_D_max': 0.6}
+        constraints: list of constraint functions
+        """
+        if objective_weights is None:
+            objective_weights = {
+                'CLmax': 0.5,
+                'L_D_max': 0.5
+            }
+        
+        def objective(X):
+            """Multi-objective function to minimize (negative because we maximize)"""
+            preds = self.predict(X, return_std=False)
+            
+            total = 0
+            for metric, weight in objective_weights.items():
+                total -= weight * preds[metric]['mean'][0]
+            
+            return total
+        
+        def constraint_wrapper(X):
+            """Example: CLmax must be > 1.2"""
+            preds = self.predict(X, return_std=False)
+            return preds['CLmax']['mean'][0] - 1.2  # > 0 means feasible
+        
+        # Use global optimization
+        result = differential_evolution(
+            objective,
+            bounds=self.bounds,
+            maxiter=1000,
+            popsize=15,
+            workers=1,  # Serial execution to avoid Windows pickling issues with nested functions
+            seed=42
+        )
+        
+        return result.x, -result.fun
+    
+    def plot_convergence(self):
+        """Plot optimization convergence"""
+        n_iters = len(self.X_observed)
+        
+        fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+        axes = axes.flatten()
+        
+        for idx, metric in enumerate(self.metrics):
+            ax = axes[idx]
+            
+            # Plot observed values
+            y = self.y_observed[metric]
+            ax.plot(y, 'o-', alpha=0.6, label='Observed')
+            
+            # Plot best so far
+            y_best = np.maximum.accumulate(y)
+            ax.plot(y_best, 'r-', linewidth=2, label='Best so far')
+            
+            ax.set_xlabel('Iteration')
+            ax.set_ylabel(metric)
+            ax.legend()
+            ax.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        plt.savefig('optimization_convergence.png', dpi=150)
+        plt.show()
+    
+    def plot_prediction_quality(self, metric='CLmax'):
+        """Plot predicted vs actual for a metric"""
+        y_true = self.y_observed[metric]
+        y_pred = self.gp_models[metric].predict(self.X_observed)
+        
+        plt.figure(figsize=(8, 8))
+        plt.scatter(y_true, y_pred, alpha=0.6)
+        
+        # Perfect prediction line
+        min_val = min(y_true.min(), y_pred.min())
+        max_val = max(y_true.max(), y_pred.max())
+        plt.plot([min_val, max_val], [min_val, max_val], 'r--', label='Perfect prediction')
+        
+        plt.xlabel(f'True {metric}')
+        plt.ylabel(f'Predicted {metric}')
+        plt.title(f'GP Prediction Quality: {metric}')
+        plt.legend()
+        plt.grid(True, alpha=0.3)
+        plt.savefig(f'prediction_quality_{metric}.png', dpi=150)
+        plt.show()
+    
+    def get_feature_importance(self, metric='CLmax', n_samples=1000):
+        """
+        Estimate which parameters matter most via sensitivity analysis
+        """
+        # Sample from design space
+        sampler = qmc.Sobol(d=self.n_params)
+        samples = qmc.scale(sampler.random(n_samples), 
+                           self.bounds[:, 0], self.bounds[:, 1])
+        
+        # Predict at all samples
+        predictions = self.gp_models[metric].predict(samples)
+        
+        # Compute variance explained by each parameter
+        sensitivities = []
+        
+        for i in range(self.n_params):
+            # Vary parameter i, fix others at mean
+            X_varied = np.tile(np.mean(samples, axis=0), (100, 1))
+            X_varied[:, i] = np.linspace(self.bounds[i, 0], self.bounds[i, 1], 100)
+            
+            y_varied = self.gp_models[metric].predict(X_varied)
+            sensitivity = np.var(y_varied)
+            sensitivities.append(sensitivity)
+        
+        # Normalize
+        sensitivities = np.array(sensitivities)
+        sensitivities /= sensitivities.sum()
+        
+        # Plot
+        plt.figure(figsize=(10, 6))
+        plt.barh(self.param_names, sensitivities)
+        plt.xlabel('Normalized Sensitivity')
+        plt.title(f'Parameter Importance for {metric}')
+        plt.tight_layout()
+        plt.savefig(f'sensitivity_{metric}.png', dpi=150)
+        plt.show()
+        
+        return dict(zip(self.param_names, sensitivities))
