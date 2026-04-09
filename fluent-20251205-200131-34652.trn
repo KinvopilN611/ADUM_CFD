@@ -1,0 +1,316 @@
+Auto-Transcript Start Time:  20:01:31, 05 Dec 2025 Central Europe Standard Time 
+Current Directory: "C:\Users\Uporabnik\Documents\ADUM\Code"
+
+              Welcome to ANSYS Fluent 2025 R2
+
+              Copyright 1987-2025 ANSYS, Inc. All Rights Reserved.
+              Unauthorized use, distribution or duplication is prohibited.
+              This product is subject to U.S. laws governing export and re-export.
+              For full Legal Notice, see documentation.
+
+Build Time: Jun 16 2025 10:42:46 EDT  Build Id: 10204  
+ 
+Connected License Server List:	<Shared_Web_License_Server>
+
+     --------------------------------------------------------------
+     This is a student version of ANSYS FLUENT. Usage of this product
+     license is limited to the terms and conditions specified in your ANSYS
+     license form, additional terms section.
+     --------------------------------------------------------------
+Host spawning Node 0 on machine "DESKTOP-O8PBIM3" (win64).
+
+-------------------------------------------------------------------------------------------------
+ID    Hostname         Core  O.S.         PID    Vendor                                          
+-------------------------------------------------------------------------------------------------
+n3    DESKTOP-O8PBIM3  4/8  Windows-x64  27372  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n2    DESKTOP-O8PBIM3  3/8  Windows-x64  35624  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n1    DESKTOP-O8PBIM3  2/8  Windows-x64  18444  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+n0*   DESKTOP-O8PBIM3  1/8  Windows-x64  26904  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+host  DESKTOP-O8PBIM3       Windows-x64  36552  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  
+
+MPI Option Selected: intel
+Selected system interconnect: default
+-------------------------------------------------------------------------------------------------
+
+Cleanup script file is C:\\Users\\Uporabnik\\Documents\\ADUM\\Code\\cleanup-fluent-DESKTOP-O8PBIM3-36552.bat
+
+Graphics driver currently in use: dx11
+
+
+Posting ANSYS Product Improvement Program startup data
+Done.
+
+Reading journal file D:\ADUM\VS\round.cas_aoa_sweep.jou...
+
+> ; ===============================================================
+; AoA Sweep Journal for case: round.cas
+; ===============================================================
+(ti-menu-load-string "file/read-case D:/ADUM/VS/round.cas.h5")
+file/read-case D:/ADUM/VS/round.cas.h5Fast-loading "D:\Programi\ANSYS Inc\ANSYS Student\v252\fluent\fluent25.2.0\\addons\afd\lib\hdfio.bin"
+Done.
+Multicore SMT processors detected. Processor affinity set!
+
+Reading from DESKTOP-O8PBIM3:"D:/ADUM/VS/round.cas.h5" in NODE0 mode ...
+  Reading mesh ...
+      415253 cells,     1 cell zone  ...
+         415253 polyhedra cells,  zone id: 141
+     2419400 faces,     9 face zones ...
+        2376063 polygonal interior faces,  zone id: 140
+          36486 polygonal wall faces,  zone id: 54
+           2099 polygonal wall faces,  zone id: 47
+            669 polygonal velocity-inlet faces,  zone id: 53
+            239 polygonal pressure-outlet faces,  zone id: 52
+           2328 polygonal symmetry faces,  zone id: 51
+            575 polygonal velocity-inlet faces,  zone id: 50
+            573 polygonal velocity-inlet faces,  zone id: 49
+            368 polygonal velocity-inlet faces,  zone id: 48
+     1907765 nodes,     1 node zone  ...
+  Done.
+
+
+Building...
+     mesh
+	distributing mesh
+		parts....,
+		faces....,
+		nodes....,
+		cells....,
+        bandwidth reduction using Reverse Cuthill-McKee: 103339/6914 = 14.9463
+  Reading boundary layer flags ...
+  Done.
+
+     materials,
+     interface,
+     domains,
+	mixture
+     zones,
+	interior--fluid
+	wing
+	fluid:1
+	outlet
+	symmetry
+	inlet
+	wall_z-
+	wall_z_
+	wall
+	fluid
+     parallel,
+Done.
+
+Preparing mesh for display...
+Done.
+#t
+
+
+> (ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")
+report/reference-values/compute/velocity-inlet (wall wall_z_ wall_z- inlet)
+inlet#t
+
+
+> ; ---- Initial report definitions ----
+(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 wing")
+solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 wing#t
+
+
+> (ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")
+solve/report-plots add cl active yes report-defs cl#t
+
+
+> (ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")
+solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5#t
+
+
+> (ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names fluid:1 wing")
+solve/report-definitions/add cd drag force-vector 1 0 0 thread-names fluid:1 wing#t
+
+
+> (ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")
+solve/report-plots add cd active yes report-defs cd#t
+
+
+> (ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")
+solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5#t
+
+
+> (ti-menu-load-string "solve/monitors/residual convergence-criteria 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")
+solve/monitors/residual convergence-criteria 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001#t
+
+
+> 
+adjoint/                parallel/               server/
+define/                 parametric-study/       solve/
+display/                plot/                   surface/
+exit                    preferences/            turbo-setup/
+file/                   print-license-usage     views/
+mesh/                   report/
+
+> ; ---- AoA = -5.0 deg ----
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")
+define/boundary-conditions/zone-type wall_z- velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")
+define/boundary-conditions/zone-type wall_z_ velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")
+define/boundary-conditions/zone-type wall velocity-inlet#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+inlet no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z_ no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10#t
+
+
+> (ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10")
+define/boundary-conditions/velocity-inlet (wall wall_z_ wall_z- inlet)
+wall_z- no yes yes no 0 yes no 19.9239 no 0 no -1.7431 no no yes 5 10#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cd force-vector 0.996 0 -0.087")
+solve/report-definitions/edit cd force-vector 0.996 0 -0.087#t
+
+
+> (ti-menu-load-string "solve/report-definitions/edit cl force-vector 0.087 0 0.996")
+solve/report-definitions/edit cl force-vector 0.087 0 0.996#t
+
+
+> (ti-menu-load-string "report/reference-values density 1.225")
+report/reference-values density 1.225#t
+
+
+> (ti-menu-load-string "report/reference-values velocity 20.0")
+report/reference-values velocity 20.0#t
+
+
+> (ti-menu-load-string "report/reference-values area  0.3889")
+report/reference-values area  0.3889#t
+
+
+> (ti-menu-load-string "report/reference-values length 0.4")
+report/reference-values length 0.4#t
+
+
+> (ti-menu-load-string "solve/initialize hyb-initialization")
+solve/initialize hyb-initialization
+Initialize using the hybrid initialization method.
+
+Checking case topology... 
+-This case has both inlets & outlets 
+-Pressure information is not available at the boundaries.
+ Case will be initialized with constant pressure
+
+	iter		scalar-0
+
+	1		1.000000e+00
+	2		3.109260e-04
+	3		3.079976e-05
+	4		4.920923e-06
+	5		4.869060e-07
+	6		9.306780e-08
+	7		1.931743e-08
+	8		4.752768e-09
+	9		1.450437e-09
+	10		5.353703e-10
+
+Hybrid initialization is done.
+#t
+
+
+> (ti-menu-load-string "solve/iterate 150")
+solve/iterate 150
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+     1  1.0000e+00  1.9437e-04  1.2464e-05  2.2494e-04  7.8166e-01  3.9496e-01  0:04:55  149
+     2  3.7929e-01  1.4635e-04  4.8377e-06  1.6511e-04  7.6754e-01  3.9147e-01  0:06:08  148
+     3  3.1486e-01  1.1059e-04  2.3608e-06  1.2350e-04  7.2901e-01  3.8544e-01  0:05:29  147
+     4  2.1105e-01  8.3693e-05  1.4030e-06  9.1355e-05  6.4070e-01  3.7484e-01  0:05:05  146
+     5  1.5489e-01  6.3358e-05  9.1435e-07  6.7322e-05  4.4278e-01  3.5602e-01  0:04:39  145
+     6  1.2745e-01  4.7975e-05  7.5466e-07  4.9851e-05  2.1416e-01  3.2304e-01  0:04:13  144
+     7  1.1048e-01  3.6368e-05  7.0859e-07  3.7177e-05  9.9927e-02  2.7027e-01  0:03:52  143
+     8  9.5105e-02  2.7594e-05  6.7811e-07  2.7882e-05  4.8393e-02  1.9900e-01  0:03:37  142
+     9  7.9799e-02  2.0887e-05  6.2116e-07  2.1011e-05  2.5670e-02  1.2484e-01  0:03:26  141
+    10  6.5743e-02  1.5772e-05  5.4754e-07  1.5830e-05  1.7317e-02  6.9693e-02  0:03:16  140
+    11  5.3530e-02  1.1956e-05  4.7667e-07  1.1933e-05  1.2865e-02  3.6907e-02  0:03:07  139
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    12  4.3373e-02  9.1263e-06  4.2302e-07  9.0318e-06  1.0315e-02  1.9793e-02  0:03:02  138
+    13  3.5128e-02  6.9797e-06  3.8607e-07  6.8729e-06  9.0334e-03  1.1139e-02  0:02:54  137
+    14  2.8448e-02  5.3240e-06  3.6287e-07  5.2614e-06  8.0691e-03  6.6689e-03  0:02:47  136
+    15  2.2959e-02  4.0489e-06  3.5296e-07  4.0585e-06  7.1742e-03  4.2552e-03  0:02:41  135
+    16  1.8496e-02  3.1139e-06  3.5122e-07  3.1583e-06  6.3916e-03  2.8724e-03  0:02:37  134
+    17  1.4985e-02  2.4399e-06  3.5710e-07  2.4899e-06  5.7127e-03  2.0262e-03  0:02:41  133
+    18  1.2269e-02  1.9228e-06  3.7005e-07  1.9987e-06  5.1222e-03  1.4794e-03  0:02:42  132
+    19  1.0150e-02  1.5222e-06  3.8894e-07  1.6402e-06  4.6065e-03  1.1085e-03  0:02:40  131
+    20  8.4820e-03  1.2213e-06  4.1204e-07  1.3807e-06  4.1541e-03  8.4776e-04  0:02:46  130
+    21  7.1990e-03  1.0039e-06  4.3738e-07  1.1944e-06  3.7554e-03  6.5896e-04  0:02:51  129
+    22  6.2374e-03  8.4784e-07  4.6515e-07  1.0641e-06  3.4053e-03  5.1909e-04  0:02:47  128
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    23  5.5387e-03  7.3126e-07  4.9372e-07  9.7381e-07  3.0968e-03  4.1346e-04  0:02:41  127
+    24  5.0349e-03  6.4368e-07  5.2147e-07  9.1181e-07  2.8235e-03  3.3226e-04  0:02:46  126
+    25  4.6775e-03  5.7872e-07  5.4783e-07  8.6965e-07  2.5805e-03  2.6905e-04  0:02:47  125
+    26  4.4200e-03  5.3039e-07  5.7221e-07  8.4147e-07  2.3630e-03  2.1931e-04  0:02:50  124
+    27  4.2350e-03  4.9233e-07  5.9358e-07  8.2204e-07  2.1676e-03  1.7976e-04  0:03:02  123
+    28  4.1109e-03  4.6116e-07  6.1170e-07  8.0787e-07  1.9919e-03  1.4815e-04  0:03:02  122
+    29  4.0343e-03  4.3535e-07  6.2529e-07  7.9595e-07  1.8336e-03  1.2268e-04  0:02:59  121
+    30  3.9776e-03  4.1343e-07  6.3409e-07  7.8453e-07  1.6901e-03  1.0206e-04  0:03:05  120
+    31  3.9365e-03  3.9499e-07  6.3788e-07  7.7250e-07  1.5592e-03  8.5333e-05  0:03:12  119
+    32  3.8939e-03  3.7955e-07  6.3636e-07  7.5872e-07  1.4395e-03  7.1820e-05  0:03:05  118
+    33  3.8375e-03  3.6521e-07  6.2958e-07  7.4276e-07  1.3298e-03  6.0907e-05  0:03:14  117
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    34  3.7640e-03  3.5202e-07  6.1783e-07  7.2403e-07  1.2290e-03  5.2088e-05  0:03:05  116
+    35  3.6802e-03  3.3828e-07  6.0170e-07  7.0271e-07  1.1360e-03  4.4994e-05  0:02:56  115
+    36  3.5858e-03  3.2294e-07  5.8162e-07  6.7891e-07  1.0502e-03  3.9208e-05  0:02:48  114
+    37  3.6231e-03  3.0623e-07  5.5635e-07  6.5233e-07  9.7063e-04  3.4335e-05  0:02:41  113
+    38  3.4099e-03  2.9037e-07  5.3227e-07  6.2559e-07  8.9760e-04  3.0253e-05  0:02:34  112
+    39  3.4056e-03  2.7280e-07  5.0384e-07  5.9801e-07  8.2974e-04  2.6750e-05  0:02:27  111
+    40  3.1888e-03  2.5806e-07  4.7393e-07  5.7010e-07  7.6805e-04  2.3759e-05  0:02:22  110
+    41  3.1617e-03  2.4238e-07  4.4536e-07  5.4183e-07  7.1136e-04  2.1166e-05  0:02:20  109
+    42  2.9200e-03  2.3343e-07  4.2029e-07  5.1461e-07  6.5991e-04  1.8935e-05  0:02:16  108
+    43  2.7610e-03  2.2206e-07  3.9590e-07  4.8792e-07  6.1282e-04  1.6999e-05  0:02:14  107
+    44  2.6139e-03  2.1045e-07  3.7176e-07  4.6139e-07  5.6963e-04  1.5307e-05  0:02:13  106
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    45  2.4775e-03  1.9973e-07  3.4794e-07  4.3496e-07  5.3028e-04  1.3824e-05  0:02:16  105
+    46  2.3400e-03  1.9012e-07  3.2434e-07  4.0889e-07  4.9425e-04  1.2523e-05  0:02:15  104
+    47  2.1960e-03  1.8110e-07  3.0116e-07  3.8242e-07  4.6121e-04  1.1379e-05  0:02:10  103
+    48  2.0579e-03  1.7289e-07  2.7829e-07  3.5588e-07  4.3094e-04  1.0375e-05  0:02:06  102
+    49  1.9319e-03  1.6557e-07  2.5598e-07  3.2971e-07  4.0312e-04  9.4901e-06  0:02:04  101
+    50  1.8066e-03  1.5854e-07  2.3458e-07  3.0420e-07  3.7764e-04  8.7070e-06  0:02:03  100
+    51  1.6902e-03  1.5202e-07  2.1442e-07  2.7936e-07  3.5426e-04  8.0027e-06  0:02:06   99
+    52  1.5818e-03  1.4625e-07  1.9561e-07  2.5592e-07  3.3264e-04  7.3710e-06  0:02:03   98
+    53  1.4902e-03  1.4048e-07  1.7795e-07  2.3384e-07  3.1259e-04  6.8034e-06  0:02:04   97
+    54  1.3979e-03  1.3459e-07  1.6169e-07  2.1333e-07  2.9403e-04  6.2851e-06  0:02:00   96
+    55  1.3081e-03  1.2835e-07  1.4687e-07  1.9432e-07  2.7685e-04  5.8149e-06  0:01:56   95
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    56  1.2220e-03  1.2184e-07  1.3386e-07  1.7702e-07  2.6093e-04  5.3900e-06  0:01:51   94
+    57  1.1372e-03  1.1513e-07  1.2236e-07  1.6153e-07  2.4609e-04  5.0060e-06  0:01:48   93
+    58  1.0606e-03  1.0834e-07  1.1233e-07  1.4772e-07  2.3231e-04  4.6549e-06  0:01:46   92
+    59  9.9030e-04  1.0151e-07  1.0375e-07  1.3545e-07  2.1955e-04  4.3316e-06  0:01:44   91
+    60  9.2260e-04  9.4626e-08  9.6614e-08  1.2496e-07  2.0770e-04  4.0365e-06  0:01:43   90
+    61  8.5387e-04  8.7905e-08  9.0691e-08  1.1611e-07  1.9669e-04  3.7705e-06  0:01:41   89
+    62  7.9526e-04  8.1403e-08  8.5863e-08  1.0839e-07  1.8643e-04  3.5270e-06  0:01:39   88
+    63  7.4460e-04  7.5160e-08  8.1879e-08  1.0196e-07  1.7675e-04  3.3053e-06  0:02:45   87
+    64  6.9933e-04  6.9395e-08  7.8470e-08  9.6456e-08  1.6756e-04  3.1029e-06  0:02:30   86
+    65  6.5783e-04  6.4057e-08  7.5446e-08  9.1662e-08  1.5896e-04  2.9162e-06  0:02:24   85
+    66  6.1756e-04  5.9159e-08  7.2663e-08  8.7484e-08  1.5095e-04  2.7469e-06  0:02:20   84
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k       omega     time/iter
+    67  5.8015e-04  5.4772e-08  6.9856e-08  8.3449e-08  1.4349e-04  2.5906e-06  0:02:12   83
+    68  5.4516e-04  5.0771e-08  6.6898e-08  7.9469e-08  1.3656e-04  2.4469e-06  0:02:05   82
+    69  5.1361e-04  4.7160e-08  6.3698e-08  7.5327e-08  1.3012e-04  2.3151e-06  0:02:01   81
+    70  4.8561e-04  4.3936e-08  6.0302e-08  7.1112e-08  1.2415e-04  2.1949e-06  0:01:57   80
+    71  4.6021e-04  4.1073e-08  5.6797e-08  6.6849e-08  1.1860e-04  2.0833e-06  0:01:52   79
+    72  4.3729e-04  3.8557e-08  5.3235e-08  6.2575e-08  1.1347e-04  1.9773e-06  0:01:52   78

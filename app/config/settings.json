@@ -11,6 +11,7 @@
     "n_cores": 4,
     "chord": 0.4,
     "area": 0.3878871,
+HEAD
     "ar": null,
     "surface_1": "slice_1",
     "plane_dist_1": 0.1,
@@ -20,3 +21,7 @@
     "plane_dist_3": 0.9,
     "paths_to_skip": 5
 }
+
+    "ar": null
+}
+165b3bb337f7b527ffe7eff311f52b5f37ab6252

@@ -17,8 +17,13 @@ def second_diff(x, y):
     dy = np.gradient(y, x)
     return np.gradient(dy, x)
 
+ HEAD
 def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
                  slope_thr=-0.005, sustain=2, agree_deg=2.0):
+
+def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.01,
+                 slope_thr=-0.01, sustain=2, agree_deg=1.0):
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     """
     Detect stall angle based on CL vs Alpha curve.
     
@@ -27,8 +32,13 @@ def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
         CL (array-like): Lift coefficient values.
         CD (array-like): Drag coefficient values (optional, unused in this logic but kept for signature).
         window (int): Smoothing window size.
+ HEAD
         eps_frac (float): Fraction of max CL for peak drop detection (lowered for sensitivity).
         slope_thr (float): Slope threshold for collapse detection (made less strict).
+
+        eps_frac (float): Fraction of max CL for peak drop detection.
+        slope_thr (float): Slope threshold for collapse detection.
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         sustain (int): Number of points slope must be below threshold.
         agree_deg (float): Degrees within which peak and slope methods must agree.
         
@@ -39,9 +49,12 @@ def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
     alpha = np.array(alpha)
     CL = np.array(CL)
     
+ HEAD
     if len(alpha) < 4:
         return None  # Not enough data
     
+
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     # 1) Smooth
     CLs = smooth(CL, window)
 
@@ -49,6 +62,7 @@ def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
     dCL = central_diff(alpha, CLs)
     d2CL = second_diff(alpha, CLs)
 
+ HEAD
     # 3) Peak method - find the ACTUAL maximum
     max_idx = np.argmax(CLs)
     max_CL = CLs[max_idx]
@@ -60,10 +74,24 @@ def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
         for i in range(max_idx + 1, len(CLs)):
             if CLs[i] < max_CL - eps_frac * max_CL:
                 peak_idx = max_idx
+
+    # 3) Peak method
+    peak_idx = None
+    # Iterate from 1 to len-2 to check neighbors
+    for i in range(1, len(CLs)-1):
+        if CLs[i] > CLs[i-1] and CLs[i] > CLs[i+1]:
+            # Check if drop is significant
+            if CLs[i+1] < CLs[i] - eps_frac * np.max(CLs):
+                peak_idx = i
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
                 break
 
     # 4) Slope collapse method
     slope_idx = None
+ HEAD
+
+    # Need enough points for sustain
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     if len(dCL) > sustain:
         for i in range(1, len(dCL)-sustain):
             if all(dCL[i+j] < slope_thr for j in range(sustain)):
@@ -72,6 +100,7 @@ def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
 
     # 5) Curvature confirmation near candidate
     def curvature_ok(idx):
+ HEAD
         if idx >= len(d2CL):
             return False
         # Check if curvature is significant (negative curvature near peak)
@@ -87,3 +116,27 @@ def detect_stall(alpha, CL, CD=None, window=3, eps_frac=0.005,
         return alpha[slope_idx]
     
     return None  # no stall detected robustly
+
+        # Check if curvature is high (top 25 percentile)
+        return abs(d2CL[idx]) > np.percentile(np.abs(d2CL), 75)
+
+    candidates = []
+    if peak_idx is not None and curvature_ok(peak_idx):
+        candidates.append(peak_idx)
+    if slope_idx is not None and curvature_ok(slope_idx):
+        candidates.append(slope_idx)
+
+    if not candidates:
+        return None  # no stall detected robustly
+
+    # 6) Fuse decisions
+    # Default: pick the one with lower alpha (earlier stall)
+    stall_idx = min(candidates, key=lambda k: alpha[k])
+    
+    # If both exist and agree within agree_deg, pick earliest
+    if peak_idx is not None and slope_idx is not None:
+        if abs(alpha[peak_idx] - alpha[slope_idx]) <= agree_deg:
+            stall_idx = min(peak_idx, slope_idx)
+
+    return alpha[stall_idx]
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252

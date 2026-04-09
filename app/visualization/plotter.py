@@ -3,7 +3,11 @@ from plotly.subplots import make_subplots
 import pandas as pd
 import numpy as np
 
+<<<<<<< HEAD
 def plot_aoa_sweep(df, show_stall=False, stall_angles=None, x_offsets=None):
+=======
+def plot_aoa_sweep(df, show_stall=False, stall_angle=None):
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     """
     Generates an interactive Plotly figure with 4 subplots for AoA sweep analysis:
     CL vs AoA, CL vs CD, CD vs AoA, Efficiency vs AoA
@@ -26,6 +30,7 @@ def plot_aoa_sweep(df, show_stall=False, stall_angles=None, x_offsets=None):
     colors = ['blue', 'red', 'green', 'purple', 'orange', 'cyan']
     
     for i, source in enumerate(sources):
+<<<<<<< HEAD
         # Ensure numeric sorting
         data = df[df['Source'] == source].copy()
         if "AoA_deg" in data.columns:
@@ -46,22 +51,39 @@ def plot_aoa_sweep(df, show_stall=False, stall_angles=None, x_offsets=None):
             name=f"{source} - CL", legendgroup=source, 
             line=dict(color=color, width=2),
             connectgaps=True
+=======
+        data = df[df['Source'] == source].sort_values("AoA_deg")
+        color = colors[i % len(colors)]
+        
+        # 1. CL vs AoA
+        fig.add_trace(go.Scatter(
+            x=data["AoA_deg"], y=data["CL"], mode='lines+markers',
+            name=f"{source} - CL", legendgroup=source, line=dict(color=color)
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         ), row=1, col=1)
         
         # 2. Drag Polar (CL vs CD)
         fig.add_trace(go.Scatter(
             x=data["CD"], y=data["CL"], mode='lines+markers',
+<<<<<<< HEAD
             name=f"{source} - Polar", legendgroup=source, 
             line=dict(color=color, width=2), showlegend=False,
             connectgaps=True
+=======
+            name=f"{source} - Polar", legendgroup=source, line=dict(color=color), showlegend=False
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         ), row=1, col=2)
         
         # 3. Drag Curve (CD vs AoA)
         fig.add_trace(go.Scatter(
             x=data["AoA_deg"], y=data["CD"], mode='lines+markers',
+<<<<<<< HEAD
             name=f"{source} - CD", legendgroup=source, 
             line=dict(color=color, width=2), showlegend=False,
             connectgaps=True
+=======
+            name=f"{source} - CD", legendgroup=source, line=dict(color=color), showlegend=False
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         ), row=2, col=1)
         
         # 4. Efficiency
@@ -72,6 +94,7 @@ def plot_aoa_sweep(df, show_stall=False, stall_angles=None, x_offsets=None):
                 name=f"{source} - Eff", legendgroup=source, line=dict(color=color), showlegend=False
             ), row=2, col=2)
 
+<<<<<<< HEAD
         # Plot Stall Line for this source
         if show_stall and stall_angles and source in stall_angles:
             angle = stall_angles[source]
@@ -79,6 +102,12 @@ def plot_aoa_sweep(df, show_stall=False, stall_angles=None, x_offsets=None):
                 shifted_angle = angle + offset
                 fig.add_vline(x=shifted_angle, line_width=2, line_dash="dash", line_color=color, 
                               annotation_text=f"Stall: {angle:.1f}°", row=1, col=1)
+=======
+    # Stall Angle Annotation
+    if show_stall and stall_angle is not None:
+        fig.add_vline(x=stall_angle, line_width=2, line_dash="dash", line_color="red", 
+                      annotation_text=f"Stall: {stall_angle:.1f}°", row=1, col=1)
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
 
     fig.update_layout(height=800, width=1000, title_text="AoA Sweep Analysis", showlegend=True)
     fig.update_xaxes(title_text="AoA (deg)", row=1, col=1)
@@ -114,26 +143,36 @@ def plot_velocity_sweep(df):
     colors = ['blue', 'red', 'green', 'purple']
     
     for i, source in enumerate(sources):
+<<<<<<< HEAD
         # Ensure numeric sorting
         data = df[df['Source'] == source].copy()
         if "Velocity" in data.columns:
              data["Velocity"] = pd.to_numeric(data["Velocity"], errors='coerce')
         
         data = data.sort_values("Velocity")
+=======
+        data = df[df['Source'] == source].sort_values("Velocity")
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         color = colors[i % len(colors)]
         
         # 1. CL vs Velocity
         fig.add_trace(go.Scatter(
+<<<<<<< HEAD
             x=data["Velocity"], y=data["CL"], 
             mode='lines+markers',
             name=f"{source} - CL", 
             legendgroup=source, 
             line=dict(color=color, width=2),
             connectgaps=True
+=======
+            x=data["Velocity"], y=data["CL"], mode='lines+markers',
+            name=f"{source} - CL", legendgroup=source, line=dict(color=color)
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         ), row=1, col=1)
         
         # 2. CD vs Velocity
         fig.add_trace(go.Scatter(
+<<<<<<< HEAD
             x=data["Velocity"], y=data["CD"], 
             mode='lines+markers',
             name=f"{source} - CD", 
@@ -144,6 +183,13 @@ def plot_velocity_sweep(df):
         ), row=2, col=1)
 
     fig.update_layout(height=1000, width=1000, title_text="Velocity Sweep Analysis", showlegend=True)
+=======
+            x=data["Velocity"], y=data["CD"], mode='lines+markers',
+            name=f"{source} - CD", legendgroup=source, line=dict(color=color), showlegend=False
+        ), row=2, col=1)
+
+    fig.update_layout(height=800, width=1000, title_text="Velocity Sweep Analysis", showlegend=True)
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     fig.update_xaxes(title_text="Velocity (m/s)", row=1, col=1)
     fig.update_yaxes(title_text="CL", row=1, col=1)
     
@@ -245,6 +291,7 @@ def plot_residuals(df_residuals):
     )
     
     return fig
+<<<<<<< HEAD
 
 def plot_gci_sweep(df_results, x_col, y_col, gci_col='gci_fine', y_extrap_col='extrapolated'):
     """
@@ -311,3 +358,5 @@ def plot_gci_sweep(df_results, x_col, y_col, gci_col='gci_fine', y_extrap_col='e
     )
     
     return fig
+=======
+>>>>>>> 165b3bb337f7b527ffe7eff311f52b5f37ab6252

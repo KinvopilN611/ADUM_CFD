@@ -1,7 +1,11 @@
 import math
 from pathlib import Path
 
+ HEAD
 def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, area, length, output_dir, journal_dir, thread_name_1, thread_name_2, thread_name_3, thread_name_4):
+
+def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, area, length, output_dir, journal_dir):
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     """Generates a Fluent journal for Velocity Sweep."""
     case_path = Path(case_path)
     case_name = case_path.stem
@@ -12,11 +16,14 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
     
     journal_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
+ HEAD
 
     thread_1 = thread_name_1
     thread_2 = thread_name_2
     thread_3 = thread_name_3
     thread_4 = thread_name_4
+
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     
     journal_path = journal_dir / f"{case_name}_vs.jou"
 
@@ -27,16 +34,25 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
         vs_values = [min_vel]
 
     lines = [
-        "; ===============================================================",
+        "; ",
         f"; Velocity Sweep Journal for case: {case_name}",
-        "; ===============================================================",
+        "; ",
         f'(ti-menu-load-string "file/read-case {case_path.as_posix()}")',
+ HEAD
         f'(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names {thread_1} {thread_2} {thread_3} {thread_4}")',
         '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5 print yes")',
         f'(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names {thread_1} {thread_2} {thread_3} {thread_4}")',
         '(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5 print yes")',
+
+        '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names wing fluid:1")',
+        '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
+        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")',
+        '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names wing fluid:1")',
+        '(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")',
+        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")',
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         '(ti-menu-load-string "solve/monitors/residual convergence-criteria 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")',
         ""
     ]
@@ -48,6 +64,7 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
         report_cos = math.cos(rad)
         report_sin = math.sin(rad)
 
+ HEAD
         # Use float formatting to avoid collisions and precision loss
         # vs_10.5 
         label = f"vs_{velocity:.4g}".replace(".", "_").replace("+", "")
@@ -62,6 +79,9 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
         # So I must use dot in filename.
         label = f"vs_{velocity:.4f}".replace("+", "") # Keep dot
         
+
+        label = f"vs_{int(round(velocity))}".replace("+", "")
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
         cd_file = output_dir / f"cd_{case_name}_{label}.frp"
         cl_file = output_dir / f"cl_{case_name}_{label}.frp"
 
@@ -90,8 +110,12 @@ def generate_vs_journal(case_path, min_vel, max_vel, n_vel, angle, iterations, a
     journal_path.write_text("\n".join(lines))
     return journal_path
 
+ HEAD
 def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterations, area, length, output_dir, journal_dir, thread_name_1, thread_name_2, thread_name_3, thread_name_4, 
                          surface_1="slice_1", plane_dist_1=0.1, surface_2="slice_2", plane_dist_2=0.5, surface_3="slice_3", plane_dist_3=0.9, paths_to_skip=5, enable_visualization=True):
+
+def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterations, area, length, output_dir, journal_dir):
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     """Generates a Fluent journal for AoA Sweep."""
     case_path = Path(case_path)
     case_name = case_path.stem
@@ -105,11 +129,14 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
     
     journal_path = journal_dir / f"{case_name}_aoa_sweep.jou"
 
+ HEAD
     thread_1 = thread_name_1
     thread_2 = thread_name_2
     thread_3 = thread_name_3
     thread_4 = thread_name_4
 
+
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     if n_angles > 1:
         step = (max_aoa - min_aoa) / (n_angles - 1)
         aoa_values = [min_aoa + i * step for i in range(n_angles)]
@@ -117,12 +144,13 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
         aoa_values = [min_aoa]
 
     lines = [
-        "; ===============================================================",
+        "; ",
         f"; AoA Sweep Journal for case: {case_name}",
-        "; ===============================================================",
+        "; ",
         f'(ti-menu-load-string "file/read-case {case_path.as_posix()}")',
         '(ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")',
         "; ---- Initial report definitions ----",
+ HEAD
         f'(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names {thread_1} {thread_2} {thread_3} {thread_4}")',
         '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
         '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5 print yes")',
@@ -143,6 +171,17 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
             ""
         ]
 
+        '(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names fluid:1 wing")',
+        '(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")',
+        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")',
+        '(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names fluid:1 wing")',
+        '(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")',
+        '(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5")',
+        '(ti-menu-load-string "solve/monitors/residual convergence-criteria 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")',
+        ""
+    ]
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
+
     for aoa in aoa_values:
         rad = math.radians(aoa)
         vx = velocity * math.cos(rad)
@@ -150,6 +189,7 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
         report_cos = math.cos(rad)
         report_sin = math.sin(rad)
 
+ HEAD
         aoa_save = aoa+10
 
         photo_correction_cos = 1.4 - 1.4 * math.cos(rad)
@@ -159,10 +199,14 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
         # Use float precision
         label = f"aoa_{aoa:.2f}".replace("+", "")
 
+        label = f"aoa_{int(round(aoa))}".replace("+", "")
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
+
         cd_file = output_dir / f"cd_{case_name}_{label}.frp"
         cl_file = output_dir / f"cl_{case_name}_{label}.frp"
         yplus_file = output_dir / f"yplus_{case_name}_{label}.frp"
 
+ HEAD
         lines += [
             f"; ---- AoA = {aoa:.1f} deg ----",
             f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")',
@@ -172,6 +216,44 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
             f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
             f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
             f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+
+        if aoa > 5:
+            lines += [
+                f"; ---- AoA = {aoa:.1f} deg ----",
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ pressure-outlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/pressure-outlet wall_z_ yes no 0 no yes no no yes 5 10 yes no no no")',
+            ]
+        elif aoa < -5:
+            lines += [
+                f"; ---- AoA = {aoa:.1f} deg ----",
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- pressure-outlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/pressure-outlet wall_z- yes no 0 no yes no no yes 5 10 yes no no no")',
+            ]
+        else:
+            lines += [
+                f"; ---- AoA = {aoa:.1f} deg ----",
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+                f'(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no {vx:.4f} no 0 no {vz:.4f} no no yes 5 10")',
+            ]
+
+        # Common commands for all AoA
+        lines += [
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
             f'(ti-menu-load-string "solve/report-definitions/edit cd force-vector {report_cos:.3f} 0 {report_sin:.3f}")',
             f'(ti-menu-load-string "solve/report-definitions/edit cl force-vector {-report_sin:.3f} 0 {report_cos:.3f}")',
             f'(ti-menu-load-string "report/reference-values density 1.225")',
@@ -185,6 +267,7 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
             ""
         ]
 
+ HEAD
         if enable_visualization:
             lines += [
                 "; ---- Visualization & Save Picture ----",
@@ -214,6 +297,8 @@ def generate_aoa_journal(case_path, min_aoa, max_aoa, n_angles, velocity, iterat
                 ""
             ]
 
+
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
     lines.append(f'(ti-menu-load-string "file/write-data {(case_path.parent / case_name).as_posix()}")')
     lines.append("(exit)")
 

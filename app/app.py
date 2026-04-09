@@ -1,9 +1,13 @@
 import streamlit as st
+HEAD
 import time
+
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
 import json
 import os
 import sys
 import pandas as pd
+HEAD
 import numpy as np
 from pathlib import Path
 import plotly.express as px
@@ -15,10 +19,18 @@ sys.path.append(root_dir)
 sys.path.append(os.path.join(root_dir, 'modules'))
 
 
+from pathlib import Path
+from gui_utils import pick_file, pick_folder
+
+# Add parent directory to path to allow imports
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
+
 from journaling.journal_generator import generate_aoa_journal, generate_vs_journal
 from automation.fluent_runner import run_fluent
 from extraction.data_extractor import process_folder, run_stall_detection, parse_force_report
 from visualization.plotter import plot_aoa_sweep, plot_velocity_sweep, plot_richardson, plot_residuals
+HEAD
 from analysis.richardson import calculate_richardson, generate_gci_report
 from automation.output_parser import FluentOutputParser
 from openfoam_runner.runner import OpenFOAMRunner
@@ -75,6 +87,9 @@ def render_path_selector(label, session_key, type="folder", file_types=None, def
                 st.session_state[session_key] = selected
                 st.session_state[f"show_browser_{session_key}{key_suffix}"] = False
                 st.rerun()
+from analysis.richardson import calculate_richardson
+from automation.output_parser import FluentOutputParser
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
 
 # ... (rest of imports)
 
@@ -89,6 +104,7 @@ if SETTINGS_PATH.exists():
 else:
     settings = {}
 
+HEAD
 st.title("CFD Automation Controller")
 
 # Sidebar - Mode Selection
@@ -99,19 +115,31 @@ is_openfoam_mode = mode == "OpenFOAM Campaign"
 is_multi_fi_mode = mode == "Multi-Fi Optimization"
 is_openfoam_family = is_openfoam_mode or is_multi_fi_mode
 
+st.title("Fluent Automation Controller")
+
+# Sidebar - Mode Selection
+mode = st.sidebar.radio("Select Mode", ["AoA Sweep", "Velocity Sweep"])
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
+
 # Sidebar - Configuration
 st.sidebar.header("Configuration")
 
 # Initialize session state for paths if not exists
 if 'fluent_path' not in st.session_state:
     st.session_state['fluent_path'] = settings.get("fluent_path", "D:\\Programi\\ANSYS Inc\\ANSYS Student\\v252\\fluent\\ntbin\\win64\\fluent.exe")
+HEAD
 if 'case_files' not in st.session_state:
     st.session_state['case_files'] = []
+
+if 'case_file' not in st.session_state:
+    st.session_state['case_file'] = ""
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
 if 'output_dir' not in st.session_state:
     st.session_state['output_dir'] = settings.get("output_dir", "")
 if 'journal_dir' not in st.session_state:
     st.session_state['journal_dir'] = settings.get("journal_dir", "")
 
+HEAD
 if is_fluent_mode:
     # Fluent Executable Picker
     st.sidebar.markdown("### Fluent Executable")
@@ -507,10 +535,95 @@ if is_fluent_mode:
     else:
         st.success("✅ Configuration looks good. Ready to run.")
         
+
+# Fluent Executable Picker
+col1, col2 = st.sidebar.columns([3, 1])
+with col2:
+    if st.button("Browse", key="browse_fluent"):
+        path, err = pick_file("Select Fluent Executable", [("Executables", "*.exe"), ("All files", "*.*")])
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
+            st.session_state['fluent_path'] = path
+
+with col1:
+    # Use key='fluent_path' so it binds directly to the session state variable we update
+    st.text_input("Fluent Executable", key="fluent_path")
+
+# Case File Picker
+col1, col2 = st.sidebar.columns([3, 1])
+with col2:
+    if st.button("Browse", key="browse_case"):
+        path, err = pick_file("Select Case File", [("Fluent Case", "*.cas;*.cas.h5"), ("All files", "*.*")])
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
+            st.session_state['case_file'] = path
+
+with col1:
+    st.text_input("Case File (.cas)", key="case_file")
+
+# Output Directory Picker
+col1, col2 = st.sidebar.columns([3, 1])
+with col2:
+    if st.button("Browse", key="browse_output"):
+        path, err = pick_folder("Select Output Directory")
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
+            st.session_state['output_dir'] = path
+with col1:
+    st.text_input("Output Directory", key="output_dir")
+
+# Journal Directory Picker
+col1, col2 = st.sidebar.columns([3, 1])
+with col2:
+    if st.button("Browse", key="browse_journal"):
+        path, err = pick_folder("Select Journal Directory")
+        if err:
+            st.error(f"Error: {err}")
+        elif path:
+            st.session_state['journal_dir'] = path
+with col1:
+    st.text_input("Journal Directory", key="journal_dir")
+
+st.sidebar.subheader("Parameters")
+if mode == "AoA Sweep":
+    min_aoa = st.sidebar.number_input("Min AoA", value=settings.get("min_aoa", -5.0))
+    max_aoa = st.sidebar.number_input("Max AoA", value=settings.get("max_aoa", 25.0))
+    n_angles = st.sidebar.number_input("N Angles", value=settings.get("n_angles", 31))
+    velocity = st.sidebar.number_input("Velocity (m/s)", value=settings.get("velocity", 20.0))
+else:
+    min_vel = st.sidebar.number_input("Min Velocity", value=settings.get("min_vel", 2.0))
+    max_vel = st.sidebar.number_input("Max Velocity", value=settings.get("max_vel", 20.0))
+    n_vel = st.sidebar.number_input("N Velocities", value=settings.get("n_vel", 10))
+    angle = st.sidebar.number_input("Angle of Attack (deg)", value=settings.get("angle", 0.0))
+
+iterations = st.sidebar.number_input("Iterations", value=settings.get("iterations", 150))
+n_cores = st.sidebar.number_input("Cores", value=settings.get("n_cores", 4))
+area = st.sidebar.number_input("Ref Area", value=settings.get("area", 0.3889), format="%.4f")
+length = st.sidebar.number_input("Ref Length", value=settings.get("chord", 0.4), format="%.4f")
+
+# Access paths from session state
+# Since we used the keys in text_input, the session state is automatically updated if user types
+# And if we update session state programmatically, the text input updates on rerun.
+fluent_path = st.session_state['fluent_path']
+case_file = st.session_state['case_file']
+output_dir = st.session_state['output_dir']
+journal_dir = st.session_state['journal_dir']
+
+# Main Area
+tab1, tab2, tab3 = st.tabs(["Simulation Control", "Results & Analysis", "Richardson Extrapolation"])
+
+with tab1:
+    st.subheader("Run Simulation")
+    
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
     col1, col2 = st.columns(2)
     
     with col1:
         if st.button("Generate Journal Only"):
+HEAD
             if not case_files:
                 st.error("Please specify Case file(s).")
             else:
@@ -534,29 +647,80 @@ if is_fluent_mode:
                     st.success(f"Generated {len(generated_journals)} journals.")
                     for j in generated_journals:
                         st.text(f"Created: {j}")
+
+            if not case_file:
+                st.error("Please specify Case file.")
+            else:
+                try:
+                    st.info("Generating Journal...")
+                    if mode == "AoA Sweep":
+                        journal_path = generate_aoa_journal(
+                            case_file, min_aoa, max_aoa, n_angles, velocity, 
+                            iterations, area, length, output_dir, journal_dir
+                        )
+                    else:
+                        journal_path = generate_vs_journal(
+                            case_file, min_vel, max_vel, n_vel, angle, 
+                            iterations, area, length, output_dir, journal_dir
+                        )
+                    
+                    st.success(f"Journal created: {journal_path}")
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
                 except Exception as e:
                     st.error(f"Error: {e}")
     
     with col2:
+HEAD
         btn_run = st.button("Generate Journal & Run", disabled=not validation_passed, type="primary")
         if btn_run:
             if not case_files or not fluent_path: # Double check
                 st.error("Please specify Fluent path and Case file(s).")
             else:
                 try:
+
+        if st.button("Generate Journal & Run"):
+            if not case_file or not fluent_path:
+                st.error("Please specify Fluent path and Case file.")
+            else:
+                try:
+                    # 1. Generate Journal
+                    st.info("Generating Journal...")
+                    if mode == "AoA Sweep":
+                        journal_path = generate_aoa_journal(
+                            case_file, min_aoa, max_aoa, n_angles, velocity, 
+                            iterations, area, length, output_dir, journal_dir
+                        )
+                    else:
+                        journal_path = generate_vs_journal(
+                            case_file, min_vel, max_vel, n_vel, angle, 
+                            iterations, area, length, output_dir, journal_dir
+                        )
+                    
+                    st.success(f"Journal created: {journal_path}")
+                    
+                    # 2. Run Fluent
+                    st.info("Running Fluent... (Check logs below)")
+                    
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
                     # Layout for monitoring
                     monitor_col1, monitor_col2 = st.columns([1, 2])
                     with monitor_col1:
                         st.markdown("**Live Log**")
                         log_placeholder = st.empty()
                     with monitor_col2:
+ HEAD
                             st.markdown("**Residuals**")
                             residual_plot_placeholder = st.empty()
+
+                         st.markdown("**Residuals**")
+                         residual_plot_placeholder = st.empty()
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
                     
                     logs = []
                     parser = FluentOutputParser()
                     residuals_data = [] # List of dicts
                     
+ HEAD
                     total_cases = len(case_files)
                     
                     for idx, c_file in enumerate(case_files):
@@ -619,11 +783,57 @@ if is_fluent_mode:
                     # Final Update
                     log_placeholder.code("\n".join(logs[-20:]))
                     st.success("All simulations completed!")
+
+                    try:
+                        for line in run_fluent(journal_path, fluent_path, n_cores):
+                            logs.append(line)
+                            
+                            # Update log window every few lines
+                            if len(logs) % 10 == 0:
+                                log_placeholder.code("\n".join(logs[-20:]))
+                            
+                            # Parse Residuals
+                            data_row = parser.parse_line(line)
+                            if data_row:
+                                residuals_data.append(data_row)
+                                # Update Plot every X iterations to save performance
+                                if len(residuals_data) % 5 == 0:
+                                    df_res = pd.DataFrame(residuals_data)
+                                    fig_res = plot_residuals(df_res)
+                                    residual_plot_placeholder.plotly_chart(fig_res, use_container_width=True, key=f"res_{len(residuals_data)}")
+
+                            # Plotting Results (AoA/Velocity) - Check output folder occassionally
+                            if len(logs) % 50 == 0:
+                                df = process_folder(output_dir)
+                                if mode == "AoA Sweep":
+                                    fig = plot_aoa_sweep(df)
+                                else:
+                                    fig = plot_velocity_sweep(df)
+                                # We don't display it here to avoid cluttering monitored stream, 
+                                # results are in Tab 2 anyway or we can add a placeholder.
+                                # For now, let's keep it simple.
+
+                        # Final Update
+                        log_placeholder.code("\n".join(logs[-20:]))
+                        if residuals_data:
+                             df_res = pd.DataFrame(residuals_data)
+                             fig_res = plot_residuals(df_res)
+                             residual_plot_placeholder.plotly_chart(fig_res, use_container_width=True, key="res_final")
+                        
+                        st.success("Fluent simulation completed!")
+                        
+                    except Exception as e:
+                        st.error(f"Fluent execution failed: {e}")
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
                         
                 except Exception as e:
                     st.error(f"Error: {e}")
 
+ HEAD
     st.divider()
+
+with tab2:
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
     st.subheader("Results Analysis")
     
     # 1. Load Data from Output Directory
@@ -670,6 +880,7 @@ if is_fluent_mode:
         
         # Plotting
         if mode == "AoA Sweep":
+ HEAD
             # Stall Detection
             # Stall Detection and Graph Options
             st.subheader("Graph Options")
@@ -715,6 +926,28 @@ if is_fluent_mode:
             st.plotly_chart(fig, width='stretch')
 
     st.divider()
+
+            # Stall Detection (run only on current run or first source to avoid confusion, or handle multi)
+            # For simplicity, calculate for the 'Current Run' or first source
+            stall_angle = None
+            if 'Source' in df_combined.columns:
+                primary_source = df_combined['Source'].iloc[0]
+                df_primary = df_combined[df_combined['Source'] == primary_source]
+                stall_angle, error = run_stall_detection(df_primary)
+                if stall_angle:
+                    st.metric(f"Detected Stall Angle ({primary_source})", f"{stall_angle:.2f} °")
+                elif error and primary_source == 'Current Run': 
+                     # Only warn for current run, external CSVs might be partial
+                    st.warning(f"Stall detection info ({primary_source}): {error}")
+            
+            fig = plot_aoa_sweep(df_combined, show_stall=True, stall_angle=stall_angle)
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            fig = plot_velocity_sweep(df_combined)
+            st.plotly_chart(fig, use_container_width=True)
+
+with tab3:
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
     st.subheader("Richardson Extrapolation & Grid Convergence")
     st.markdown("""
     Perform a **Grid Convergence Study** using results from Coarse, Medium, and Fine meshes.
@@ -742,6 +975,7 @@ if is_fluent_mode:
         n_f = st.number_input("Cells (Fine)", min_value=1, value=400000, step=1000, key="n_fine")
         v_f = st.number_input("Value (Fine)", value=0.0, format="%.6f", key="v_fine")
         
+ HEAD
     st.markdown("---")
     st.markdown("**Load Values from Files (Optional)**")
     
@@ -814,6 +1048,8 @@ if is_fluent_mode:
                     st.success(f"Loaded: {val:.6f}")
             
 
+
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
     if st.button("Calculate Convergence"):
         if n_f <= n_m or n_m <= n_c:
             st.warning("Ensure cell counts follow: Fine > Medium > Coarse")
@@ -840,6 +1076,7 @@ if is_fluent_mode:
 
                 # Visualization
                 fig = plot_richardson(n_c, v_c, n_m, v_m, n_f, v_f, results['extrapolated'], dimension)
+ HEAD
                 st.plotly_chart(fig, width='stretch')
 
 # -----------------------------------------------------------------------------
@@ -1049,9 +1286,9 @@ if mode == "Multi-Fi Optimization":
         total_steps = int(n_low) + 1 + int(n_iter)
         current_step = 0
         
-        # =====================================================================
+        # ======
         # Phase A: low-Fi DOE (AVL Phase)
-        # =====================================================================
+        # ======
         ui_log(f"=== Starting DOE (Low-Fidelity, n={n_low}) ===")
         high_fi_obs_indices = []
         
@@ -1076,9 +1313,9 @@ if mode == "Multi-Fi Optimization":
                 
             current_step += 1
 
-        # =====================================================================
+        # ======
         # Phase B: High-Fi Initial Seed (OpenFOAM)
-        # =====================================================================
+        # ======
         ui_log("=== Starting High-Fi Seed (Best Low-Fi) ===")
         prog_bar.progress(current_step / total_steps, text="Stage 2/3: High-Fi Initial Seed")
         metric_iter.metric("Current Stage", "OpenFOAM Initial Seed")
@@ -1102,9 +1339,9 @@ if mode == "Multi-Fi Optimization":
         
         current_step += 1
 
-        # =====================================================================
+        # ======
         # Phase C: Bayesian Optimization Loop (OpenFOAM)
-        # =====================================================================
+        # ======
         ui_log(f"=== Starting Bayesian Optimization Loop (iters={n_iter}) ===")
         for i in range(int(n_iter)):
             prog_bar.progress(current_step / total_steps, text=f"Stage 3/3: BO Iteration {i+1}/{n_iter}")
@@ -1161,4 +1398,7 @@ if mode == "Multi-Fi Optimization":
             df_final = pd.DataFrame([obs.y for obs in best_high_fi])
             csv = df_final.to_csv(index=False).encode('utf-8')
             st.download_button("Download Optimization Results (CSV)", data=csv, file_name="multi_fi_optimized_results.csv", mime="text/csv")
+
+                st.plotly_chart(fig, use_container_width=True)
+165b3bb337f7b527ffe7eff311f52b5f37ab6252
     

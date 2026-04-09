@@ -3,5 +3,7 @@ pandas
 matplotlib
 numpy
 plotly
+HEAD
 scikit-learn
 scipy
+165b3bb337f7b527ffe7eff311f52b5f37ab6252

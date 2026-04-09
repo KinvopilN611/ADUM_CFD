@@ -7,12 +7,18 @@ import os
 
 # Try to import stall detection if available in the parent directory or path
 try:
+ HEAD
     from extraction.stall_detection import detect_stall
 except ImportError:
     try:
         from stall_detection import detect_stall
     except ImportError:
         detect_stall = None
+
+    from stall_detection import detect_stall
+except ImportError:
+    detect_stall = None
+ 165b3bb337f7b527ffe7eff311f52b5f37ab6252
 
 def safe_float(token: str) -> float:
     """Convert string to float, stripping parentheses if present."""
