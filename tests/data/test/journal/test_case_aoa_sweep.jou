@@ -1,0 +1,75 @@
+; ===============================================================
+; AoA Sweep Journal for case: test_case
+; ===============================================================
+(ti-menu-load-string "file/read-case C:/Users/Uporabnik/Documents/ADUM/Code/test/test_case.cas")
+(ti-menu-load-string "report/reference-values/compute/velocity-inlet inlet")
+; ---- Initial report definitions ----
+(ti-menu-load-string "solve/report-definitions/add cl lift force-vector 0 0 1 thread-names t1 t2 t3 t4")
+(ti-menu-load-string "solve/report-plots add cl active yes report-defs cl")
+(ti-menu-load-string "solve/convergence-conditions/conv-reports add cl_conv active yes report-defs cl stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5 print yes")
+(ti-menu-load-string "solve/report-definitions/add cd drag force-vector 1 0 0 thread-names t1 t2 t3 t4")
+(ti-menu-load-string "solve/report-plots add cd active yes report-defs cd")
+(ti-menu-load-string "solve/convergence-conditions/conv-reports add cd_conv active yes report-defs cd stop-criterion 0.0001 initial-values-to-ignore 50 previous-values-to-consider 5 print yes")
+(ti-menu-load-string "solve/monitors/residual convergence-criteria 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")
+
+; ---- Surface Creation ----
+(ti-menu-load-string "display/surface/plane-surface slice_1 zx-plane 0.1")
+(ti-menu-load-string "display/surface/plane-surface slice_2 zx-plane 0.5")
+(ti-menu-load-string "display/surface/plane-surface slice_3 zx-plane 0.9")
+
+; ---- AoA = 0.0 deg ----
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")
+(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no 10.0000 no 0 no 0.0000 no no yes 5 10")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no 10.0000 no 0 no 0.0000 no no yes 5 10")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no 10.0000 no 0 no 0.0000 no no yes 5 10")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no 10.0000 no 0 no 0.0000 no no yes 5 10")
+(ti-menu-load-string "solve/report-definitions/edit cd force-vector 1.000 0 0.000")
+(ti-menu-load-string "solve/report-definitions/edit cl force-vector -0.000 0 1.000")
+(ti-menu-load-string "report/reference-values density 1.225")
+(ti-menu-load-string "report/reference-values velocity 10")
+(ti-menu-load-string "report/reference-values area  1")
+(ti-menu-load-string "report/reference-values length 1")
+(ti-menu-load-string "solve/initialize hyb-initialization")
+(ti-menu-load-string "solve/iterate 10")
+(ti-menu-load-string "report/forces/wall-forces yes 1.000 0 0.000 yes C:/Users/Uporabnik/Documents/ADUM/Code/test/out/cd_test_case_aoa_0.frp")
+(ti-menu-load-string "report/forces/wall-forces yes -0.000 0 1.000 yes C:/Users/Uporabnik/Documents/ADUM/Code/test/out/cl_test_case_aoa_0.frp")
+
+; ---- Visualization & Save Picture ----
+(ti-menu-load-string "display/objects/create contour slice_1_0.0 surfaces-list slice_1 () coloring smooth field pressure q")
+(ti-menu-load-string "display/objects/create pathlines slice_1_0.0_p surfaces-list slice_1 () color-map color black q skip 5 q")
+(ti-menu-load-string "display/objects/display slice_1_0.0_p")
+(ti-menu-load-string "display/objects/add-to-graphics slice_1_0.0")
+(ti-menu-load-string "display/views default-view pan-camera 0 -45 roll-camera -135 dolly -102.9063415527344 -82.89898681640625 0 zoom 36 dolly 1.5 0 0 roll 0.0")
+(ti-menu-load-string "display/save-picture C:/Users/Uporabnik/Documents/ADUM/Code/test/out/conturs_slice_1_0.0")
+
+; ---- AoA = 2.0 deg ----
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z- velocity-inlet")
+(ti-menu-load-string "define/boundary-conditions/zone-type wall_z_ velocity-inlet")
+(ti-menu-load-string "define/boundary-conditions/zone-type wall velocity-inlet")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet inlet no yes yes no 0 yes no 9.9939 no 0 no 0.3490 no no yes 5 10")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall no yes yes no 0 yes no 9.9939 no 0 no 0.3490 no no yes 5 10")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z_ no yes yes no 0 yes no 9.9939 no 0 no 0.3490 no no yes 5 10")
+(ti-menu-load-string "define/boundary-conditions/velocity-inlet wall_z- no yes yes no 0 yes no 9.9939 no 0 no 0.3490 no no yes 5 10")
+(ti-menu-load-string "solve/report-definitions/edit cd force-vector 0.999 0 0.035")
+(ti-menu-load-string "solve/report-definitions/edit cl force-vector -0.035 0 0.999")
+(ti-menu-load-string "report/reference-values density 1.225")
+(ti-menu-load-string "report/reference-values velocity 10")
+(ti-menu-load-string "report/reference-values area  1")
+(ti-menu-load-string "report/reference-values length 1")
+(ti-menu-load-string "solve/initialize hyb-initialization")
+(ti-menu-load-string "solve/iterate 10")
+(ti-menu-load-string "report/forces/wall-forces yes 0.999 0 0.035 yes C:/Users/Uporabnik/Documents/ADUM/Code/test/out/cd_test_case_aoa_2.frp")
+(ti-menu-load-string "report/forces/wall-forces yes -0.035 0 0.999 yes C:/Users/Uporabnik/Documents/ADUM/Code/test/out/cl_test_case_aoa_2.frp")
+
+; ---- Visualization & Save Picture ----
+(ti-menu-load-string "display/objects/create contour slice_1_2.0 surfaces-list slice_1 () coloring smooth field pressure q")
+(ti-menu-load-string "display/objects/create pathlines slice_1_2.0_p surfaces-list slice_1 () color-map color black q skip 5 q")
+(ti-menu-load-string "display/objects/display slice_1_2.0_p")
+(ti-menu-load-string "display/objects/add-to-graphics slice_1_2.0")
+(ti-menu-load-string "display/views default-view pan-camera 0 -45 roll-camera -135 dolly -102.9063415527344 -82.89898681640625 0 zoom 36 dolly 1.5 0 0 roll 2.0")
+(ti-menu-load-string "display/save-picture C:/Users/Uporabnik/Documents/ADUM/Code/test/out/conturs_slice_1_2.0")
+
+(ti-menu-load-string "file/write-data C:/Users/Uporabnik/Documents/ADUM/Code/test/test_case")
+(exit)

@@ -1,0 +1,59 @@
+# Generated CFD results
+/results/
+
+# Python environment and bytecode
+/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Logs
+*.log
+logs/
+**/logs/
+
+# Generated archives
+*.tar
+*.tar.gz
+*.tgz
+
+# Large model checkpoints
+**/checkpoints/
+*.ckpt
+*.checkpoint
+*.pt
+*.pth
+*.safetensors
+
+# Generated STL outputs in named output locations only
+/app/home/adum/openfoam_test/**/*.stl
+/home/adum/openfoam_test/**/*.stl
+/tmp_case_alias/**/*.stl
+/tmp_case_ok/**/*.stl
+/tmp_case_override/**/*.stl
+/tmp_test_skip/**/*.stl
+/test_wing.stl
+
+# Local installer
+/app/python-installer.exe
+
+# Build outputs and local generated files
+/app/build/
+/app/dist/
+*.exe
+*.pkg
+*.pyz
+/home/
+/tmp_case*/
+/tmp_test_skip/
+/scratch/
+/test_avl/
+/.vscode/
+
+# Local app state and scratch
+mf_optim_state.json
+aoa_sweep_state.json
+gci_wizard_state.json
+kilo.jsonc
+/app/home/
+test_wing.step

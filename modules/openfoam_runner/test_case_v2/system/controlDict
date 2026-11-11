@@ -1,0 +1,72 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2012                                 |
+|   \\  /    A nd           | Web:      www.OpenFOAM.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      controlDict;
+}
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+application     simpleFoam;
+
+startFrom       latestTime;
+startTime       0;
+
+stopAt          endTime;
+endTime         3000;
+
+deltaT          1;
+
+writeControl    timeStep;
+writeInterval   100;
+
+purgeWrite      0;
+
+writeFormat     ascii;
+writePrecision  6;
+writeCompression off;
+
+timeFormat      general;
+timePrecision   6;
+
+runTimeModifiable true;
+
+functions
+{
+    forceCoeffs
+    {
+        type            forceCoeffs;
+        libs            ("libforces.so");
+
+        patches         (wing);
+        rho             rhoInf;           
+        rhoInf          1.225;         
+
+        liftDir         (-0.000000 0.0 1.000000);       
+        dragDir         (1.000000 0.0 0.000000);
+        pitchAxis       (0 1 0);       
+
+        magUInf         30.0;            
+        lRef            0.4;             
+        Aref            0.3889;           
+
+        origin          (0 0 0);       
+
+        writeControl    timeStep;
+        writeInterval   1;
+        log             true;
+        CofR            (0 0 0);       
+    }
+}
+
+// ************************************************************************* //

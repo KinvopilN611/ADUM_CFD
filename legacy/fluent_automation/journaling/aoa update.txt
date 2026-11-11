@@ -1,0 +1,18 @@
+;Creating surfaces;
+display/surface/plane-surface {surface_1} zx-plane {plane_dist_1}
+display/surface/plane-surface {surface_2} zx-plane {plane_dist_2}
+display/surface/plane-surface {surface_3} zx-plane {plane_dist_3}
+
+;Creating the display windows;
+display/objects/create contour {surface_1}_{aoa-angle} surfaces-list {surface_1} () coloring smooth field pressure q
+
+display/objects/create pathlines {surface_1}_{aoa-angle}_p surfaces-list {surface_1} () color-map color black q skip {paths_to_skip} q
+
+display/objects/display {surface_1}_{aoa-angle}_p
+
+display/objects/add-to-graphics {surface_1}_{aoa-angle}
+
+display/views default-view pan-camera 0 -45 roll-camera -135 dolly -102.9063415527344 -82.89898681640625 0 zoom 36 dolly 1.5 0 0 roll {aoa-angle}
+
+display/save-picture {output_dir}/conturs_{surface_1}_{aoa-angle}
+

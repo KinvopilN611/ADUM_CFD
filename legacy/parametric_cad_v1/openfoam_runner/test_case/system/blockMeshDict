@@ -1,0 +1,63 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2012                                 |
+|   \\  /    A nd           | Web:      www.OpenFOAM.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      blockMeshDict;
+}
+
+convertToMeters 1;
+
+    (-5 0 -5)
+    (50 0 -5)
+    (50 10 -5)
+    (-5 10 -5)
+    (-5 0 5)
+    (50 0 5)
+    (50 10 5)
+    (-5 10 5)
+);
+
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) (200 15 30) simpleGrading (1 1 1)
+);
+
+edges ();
+
+boundary
+(
+    inlet
+    {
+        type patch;
+        faces ((0 4 7 3));
+    }
+    outlet
+    {
+        type patch;
+        faces ((1 2 6 5));
+    }
+    sides
+    {
+        type patch;
+        faces ((0 1 5 4)
+                (3 7 6 2));
+    }
+    topBottom
+    {
+        type patch;
+        faces ((4 5 6 7)
+                (0 1 2 3));
+    }
+);
+
+mergePatchPairs ();
