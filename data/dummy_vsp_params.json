@@ -1,0 +1,13 @@
+{
+    "span": 1.0,
+    "root_chord": 0.3,
+    "tip_chord": 0.15,
+    "sweep_LE": 5.0,
+    "dihedral": 2.0,
+    "root_x": [1.0, 0.5, 0.0, 0.5, 1.0],
+    "root_y": [0.0, 0.1, 0.0, -0.1, 0.0],
+    "tip_x": [1.0, 0.5, 0.0, 0.5, 1.0],
+    "tip_y": [0.0, 0.05, 0.0, -0.05, 0.0],
+    "stl_path": "test_out.stl",
+    "step_path": "test_out.step"
+}

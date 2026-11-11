@@ -1,0 +1,36 @@
+# Baseline Wing Configuration
+# ==========================
+# This file defines the baseline (current/tested) wing parameters and search space bounds.
+# 
+# The optimizer will compute search bounds as: baseline * (1 ± bound_fraction)
+# with physical constraints applied as hard limits.
+
+# Search space expansion around baseline (default: 12%)
+# This is the fractional radius around each baseline parameter.
+# Example: If semi_span=0.9 and bound_fraction=0.12, the search range is [0.792, 1.008]
+bound_fraction: 0.12
+
+# Baseline wing parameters (9-parameter design vector)
+baseline_params:
+  semi_span: 0.9              # Wing half-span [meters]
+  taper_ratio: 0.5            # Tip chord / Root chord [dimensionless]
+  twist_tip: -3.0             # Twist angle at tip [degrees, negative = washout]
+  sweep_LE: 2.0               # Leading edge sweep [degrees] (changed from 0 to avoid bound inversion)
+  root_tc: 0.12               # Root thickness/chord ratio [dimensionless]
+  root_max_camber: 0.02       # Root maximum camber [fraction of chord]
+  root_camber_pos: 0.3        # Root camber position [fraction of chord, 0.2-0.6]
+  tip_tc: 0.10                # Tip thickness/chord ratio [dimensionless]
+  tip_max_camber: 0.01        # Tip maximum camber [fraction of chord]
+
+# Physical constraint ranges (hard limits)
+# These are applied AFTER bound computation to ensure valid designs
+physical_constraints:
+  semi_span: [0.5, 2.5]                # Valid span range [m]
+  taper_ratio: [0.2, 0.95]             # Valid taper range [-]
+  twist_tip: [-15.0, 5.0]              # Valid twist range [deg]
+  sweep_LE: [-10.0, 30.0]              # Valid sweep range [deg]
+  root_tc: [0.04, 0.25]                # Valid root t/c range [-]
+  root_max_camber: [0.0, 0.10]         # Valid root camber range [-]
+  root_camber_pos: [0.2, 0.6]          # Valid camber position [-]
+  tip_tc: [0.04, 0.25]                 # Valid tip t/c range [-]
+  tip_max_camber: [0.0, 0.10]          # Valid tip camber range [-]
