@@ -259,11 +259,7 @@ def _bin_stats(
     yplus_at_target: float,
 ) -> list[dict[str, Any]]:
     low, high = float(np.min(coordinate)), float(np.max(coordinate))
-    indices = (
-        np.zeros(coordinate.size, dtype=np.int64)
-        if math.isclose(low, high)
-        else np.clip(((coordinate - low) / (high - low) * 10).astype(np.int64), 0, 9)
-    )
+    indices = _bin_indices(coordinate)
     return [
         {
             "bin": index,
@@ -272,6 +268,23 @@ def _bin_stats(
         }
         for index in range(10)
     ]
+
+
+def _bin_indices(coordinate: np.ndarray, n_bins: int = 10) -> np.ndarray:
+    """Map coordinates to equal-width bins, matching the chordwise/spanwise reports."""
+    if n_bins <= 0:
+        raise ValueError("n_bins must be positive")
+    coordinate = np.asarray(coordinate, dtype=np.float64)
+    if coordinate.size == 0:
+        return np.empty(0, dtype=np.int64)
+    low, high = float(np.min(coordinate)), float(np.max(coordinate))
+    if math.isclose(low, high):
+        return np.zeros(coordinate.size, dtype=np.int64)
+    return np.clip(
+        ((coordinate - low) / (high - low) * n_bins).astype(np.int64),
+        0,
+        n_bins - 1,
+    )
 
 
 def analyze_case(
@@ -420,6 +433,53 @@ def _non_ortho_stats(values: np.ndarray) -> dict[str, Any]:
             for threshold in _NON_ORTHO_THRESHOLDS
         },
     }
+
+
+def _face_skewness(
+    vertices: np.ndarray,
+    centers: np.ndarray,
+    area_vectors: np.ndarray,
+    owner_centers: np.ndarray,
+    neighbour_centers: np.ndarray | None = None,
+) -> np.ndarray:
+    root_vsmall = math.sqrt(np.finfo(np.float64).tiny)
+    centre_to_face = centers - owner_centers
+    if neighbour_centers is None:
+        area_magnitude = np.linalg.norm(area_vectors, axis=1)
+        if np.any(area_magnitude <= 0):
+            raise ValueError("polyMesh contains a zero-area boundary face")
+        normal = area_vectors / (area_magnitude[:, None] + root_vsmall)
+        delta = normal * np.einsum("ij,ij->i", normal, centre_to_face)[:, None]
+        normalization = 0.4 * np.linalg.norm(delta, axis=1) + root_vsmall
+    else:
+        delta = neighbour_centers - owner_centers
+        if np.any(np.linalg.norm(delta, axis=1) <= 0):
+            raise ValueError("polyMesh contains coincident cell centres")
+        normalization = 0.2 * np.linalg.norm(delta, axis=1) + root_vsmall
+
+    denominator = np.einsum("ij,ij->i", area_vectors, delta) + root_vsmall
+    skewness_vector = centre_to_face - (
+        np.einsum("ij,ij->i", area_vectors, centre_to_face) / denominator
+    )[:, None] * delta
+    skewness_magnitude = np.linalg.norm(skewness_vector, axis=1)
+    skewness_direction = skewness_vector / (
+        skewness_magnitude[:, None] + root_vsmall
+    )
+    edge_distance = np.max(
+        np.abs(
+            np.einsum(
+                "ij,ikj->ik",
+                skewness_direction,
+                vertices - centers[:, None, :],
+            )
+        ),
+        axis=1,
+    )
+    normalization = np.maximum(normalization, edge_distance)
+    values = skewness_magnitude / normalization
+    if np.any(~np.isfinite(values)):
+        raise ValueError("Computed a non-finite face skewness")
+    return values
 
 
 def _non_ortho_bins(coordinates: np.ndarray, angles: np.ndarray) -> list[dict[str, Any]]:
@@ -572,6 +632,8 @@ def analyze_mesh_quality(case_dir: Path, patch: str = "wing_surface") -> dict[st
     sum_cosine = 0.0
     min_cosine = 1.0
     counts_above = {threshold: 0 for threshold in _NON_ORTHO_THRESHOLDS}
+    skewness_count_above_four = 0
+    max_skewness = 0.0
     adjacent_centers: list[np.ndarray] = []
     adjacent_angles: list[np.ndarray] = []
     adjacent_face_ids: list[np.ndarray] = []
@@ -580,7 +642,7 @@ def analyze_mesh_quality(case_dir: Path, patch: str = "wing_surface") -> dict[st
     index_batch = []
 
     def process_angle_batch() -> None:
-        nonlocal sum_cosine, min_cosine
+        nonlocal sum_cosine, min_cosine, skewness_count_above_four, max_skewness
         if not row_batch:
             return
         lengths = np.asarray([len(row) for row in row_batch], dtype=np.int64)
@@ -591,42 +653,70 @@ def analyze_mesh_quality(case_dir: Path, patch: str = "wing_surface") -> dict[st
             area_vectors, centers, _, _ = _face_geometry(points[point_ids], reference)
             face_indices = face_ids[positions]
             owner_ids = owner[face_indices]
-            neighbour_ids = neighbour[face_indices]
-            center_delta = cell_centers[neighbour_ids] - cell_centers[owner_ids]
-            if np.any(~np.isfinite(center_delta)):
-                raise ValueError("Could not compute a finite centre for an internal face cell")
-            delta_magnitude = np.linalg.norm(center_delta, axis=1)
-            area_magnitude = np.linalg.norm(area_vectors, axis=1)
-            if np.any(delta_magnitude <= 0) or np.any(area_magnitude <= 0):
-                raise ValueError("polyMesh contains a degenerate internal face or cell-centre vector")
-            cosine = np.einsum("ij,ij->i", center_delta, area_vectors) / (
-                delta_magnitude * area_magnitude
-            )
-            angles = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
-            if np.any(~np.isfinite(angles)):
-                raise ValueError("Computed a non-finite internal-face non-orthogonality angle")
-            sum_cosine += float(np.sum(cosine))
-            if cosine.size:
-                min_cosine = min(min_cosine, float(np.min(cosine)))
-            for threshold in _NON_ORTHO_THRESHOLDS:
-                counts_above[threshold] += int(np.count_nonzero(angles > threshold))
+            internal_positions = face_indices < neighbour.size
+            batch_skewness = np.empty(face_indices.size, dtype=np.float64)
+            if np.any(internal_positions):
+                internal_owner_ids = owner_ids[internal_positions]
+                neighbour_ids = neighbour[face_indices[internal_positions]]
+                center_delta = cell_centers[neighbour_ids] - cell_centers[internal_owner_ids]
+                if np.any(~np.isfinite(center_delta)):
+                    raise ValueError("Could not compute a finite centre for an internal face cell")
+                delta_magnitude = np.linalg.norm(center_delta, axis=1)
+                area_magnitude = np.linalg.norm(area_vectors[internal_positions], axis=1)
+                if np.any(delta_magnitude <= 0) or np.any(area_magnitude <= 0):
+                    raise ValueError("polyMesh contains a degenerate internal face or cell-centre vector")
+                cosine = np.einsum(
+                    "ij,ij->i", center_delta, area_vectors[internal_positions]
+                ) / (delta_magnitude * area_magnitude)
+                angles = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
+                if np.any(~np.isfinite(angles)):
+                    raise ValueError("Computed a non-finite internal-face non-orthogonality angle")
+                sum_cosine += float(np.sum(cosine))
+                if cosine.size:
+                    min_cosine = min(min_cosine, float(np.min(cosine)))
+                for threshold in _NON_ORTHO_THRESHOLDS:
+                    counts_above[threshold] += int(np.count_nonzero(angles > threshold))
 
-            adjacent = surface_cells[owner_ids] | surface_cells[neighbour_ids]
-            if np.any(adjacent):
-                selected_positions = np.flatnonzero(adjacent)
-                selected_centers = centers[selected_positions]
-                adjacent_centers.append(selected_centers)
-                adjacent_angles.append(angles[selected_positions])
-                adjacent_face_ids.append(face_indices[selected_positions])
-                adjacent_face_vertices.extend(
-                    point_ids[position].tolist() for position in selected_positions
+                batch_skewness[internal_positions] = _face_skewness(
+                    points[point_ids[internal_positions]],
+                    centers[internal_positions],
+                    area_vectors[internal_positions],
+                    cell_centers[internal_owner_ids],
+                    cell_centers[neighbour_ids],
                 )
+                adjacent = (
+                    surface_cells[internal_owner_ids] | surface_cells[neighbour_ids]
+                )
+                if np.any(adjacent):
+                    selected_positions = np.flatnonzero(adjacent)
+                    selected_centers = centers[internal_positions][selected_positions]
+                    adjacent_centers.append(selected_centers)
+                    adjacent_angles.append(angles[selected_positions])
+                    adjacent_face_ids.append(
+                        face_indices[internal_positions][selected_positions]
+                    )
+                    adjacent_face_vertices.extend(
+                        point_ids[internal_positions][position].tolist()
+                        for position in selected_positions
+                    )
+
+            boundary_positions = ~internal_positions
+            if np.any(boundary_positions):
+                batch_skewness[boundary_positions] = _face_skewness(
+                    points[point_ids[boundary_positions]],
+                    centers[boundary_positions],
+                    area_vectors[boundary_positions],
+                    cell_centers[owner_ids[boundary_positions]],
+                )
+            if np.any(~np.isfinite(batch_skewness)):
+                raise ValueError("Computed a non-finite face skewness")
+            skewness_count_above_four += int(np.count_nonzero(batch_skewness > 4.0))
+            if batch_skewness.size:
+                max_skewness = max(max_skewness, float(np.max(batch_skewness)))
         row_batch.clear()
         index_batch.clear()
 
     for face_index, row in _iter_face_rows(mesh_dir):
-        if face_index >= neighbour.size:
-            break
         row_batch.append(row)
         index_batch.append(face_index)
         if len(row_batch) >= 30000:
@@ -667,6 +757,11 @@ def analyze_mesh_quality(case_dir: Path, patch: str = "wing_surface") -> dict[st
                 else None
             ),
             **{f"count_gt_{threshold}": counts_above[threshold] for threshold in _NON_ORTHO_THRESHOLDS},
+        },
+        "skewness": {
+            "count": int(owner.size),
+            "max": max_skewness if owner.size else None,
+            "count_gt_4": skewness_count_above_four,
         },
         "chordwise": _non_ortho_bins(chordwise, selected_angles),
         "spanwise": _non_ortho_bins(spanwise, selected_angles),
@@ -799,6 +894,12 @@ def _print_mesh_quality_stats(result: dict[str, Any]) -> None:
             f">{threshold}={overall[f'count_gt_{threshold}']}"
             for threshold in _NON_ORTHO_THRESHOLDS
         )
+    )
+    skewness = result["skewness"]
+    print(
+        "Face skewness: "
+        f"n={skewness['count']} max={skewness['max']:.4f}; "
+        f">4={skewness['count_gt_4']}"
     )
     print(
         f"Binned non-orthogonality uses {result['output_scope']} "

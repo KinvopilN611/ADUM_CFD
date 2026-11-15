@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import math
 from pathlib import Path
 
@@ -124,6 +125,32 @@ def test_sweep_variant_overrides_render_without_production_default_changes(tmp_p
             "level (5 8);", "level 8;", "levels ((0.1000 7)",
             "featureAngle        130.0;", "nGrow               1;",
         ),
+        "V7": (
+            "level (5 8);", "level 8;", "levels ((0.1000 7)",
+            "featureAngle        130.0;", "nGrow               1;",
+        ),
+        "V8": (
+            "level (5 8);", "level 8;", "levels ((0.1000 7)",
+            "featureAngle        130.0;", "nGrow               1;",
+        ),
+        "V9": (
+            "level (5 8);", "level 8;", "levels ((0.1000 7)",
+            "featureAngle        130.0;", "nGrow               1;",
+        ),
+        "V10": (
+            "level (5 8);", "level 8;", "levels ((0.1000 7)",
+            "featureAngle        180.0;", "nGrow               0;",
+        ),
+        "V11": (
+            "level (5 8);", "level 8;", "levels ((0.1000 7)",
+            "featureAngle        130.0;", "nGrow               1;",
+            "maxFaceThicknessRatio 0.9;",
+        ),
+        "V12": (
+            "level (5 8);", "level 8;", "levels ((0.1000 7)",
+            "featureAngle        180.0;", "nGrow               0;",
+            "maxFaceThicknessRatio 0.9;",
+        ),
         "V3_no65": (
             "level (5 7);", "maxNonOrtho         65;", "featureAngle        130.0;",
             "nGrow               1;",
@@ -134,10 +161,16 @@ def test_sweep_variant_overrides_render_without_production_default_changes(tmp_p
         config = mesh_layer_sweep.build_variant_config(mesh_layer_sweep.VARIANTS[name])
         assert config.max_final_cells == 4_000_000
         assert (config.background_x, config.background_y, config.background_z) == (188, 50, 100)
-        assert config.first_layer_thickness == mesh_layer_sweep.SWEEP_FIRST_LAYER_THICKNESS
+        expected_first_layer = (
+            1.36006e-5
+            if name in {"V7", "V9", "V10", "V11", "V12"}
+            else mesh_layer_sweep.SWEEP_FIRST_LAYER_THICKNESS
+        )
+        assert config.first_layer_thickness == expected_first_layer
         rendered = _rendered_dict(tmp_path, stl_path, config, prepare_layer_stack=True)
         for snippet in snippets:
             assert snippet in rendered
+        assert f"maxThicknessToMedialRatio {config.max_thick_to_medial_ratio};" in rendered
         if name in {"V2", "V2b", "V3", "V4"}:
             target_final = config.layer_target_fraction * config.local_wall_cell_size()
             rendered_final = next(
@@ -148,12 +181,116 @@ def test_sweep_variant_overrides_render_without_production_default_changes(tmp_p
             assert math.isclose(rendered_final, target_final, rel_tol=1e-12)
         if name == "V2b":
             assert config.layer_target_fraction == 0.25
+        if name in {"V7", "V9", "V10", "V11", "V12"}:
+            assert config.auto_layer_stack is False
+            assert config.first_layer_thickness == 1.36006e-5
+            assert config.n_surface_layers == 18
+            assert config.expansion_ratio == 1.2
+            assert math.isclose(
+                MeshGenerator._total_layer_thickness(
+                    config.first_layer_thickness,
+                    config.expansion_ratio,
+                    config.n_surface_layers,
+                ),
+                0.00174,
+                rel_tol=0.01,
+            )
+        assert config.max_face_thickness_ratio == (
+            0.9 if name in {"V11", "V12"} else 0.7
+        )
 
     assert mesh_layer_sweep.VARIANTS["V2"].overrides == (("layer_target_fraction", 0.5),)
     assert mesh_layer_sweep.VARIANTS["V2b"].overrides == (("layer_target_fraction", 0.25),)
 
     assert MeshConfig().max_final_cells == 6_000_000
     assert MeshConfig().max_non_ortho == 90
+
+
+def test_v7_v9_preflight_reports_effective_stack_and_preserves_levels(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    monkeypatch.setattr(
+        mesh_layer_sweep, "estimate_mesh_cells", lambda _geometry, _config: {"final": 1}
+    )
+    prepared = mesh_layer_sweep._preflight_variants(
+        {"surface": "unused", "root": None}, tmp_path
+    )
+    output = capsys.readouterr().out
+    lines = {
+        line.split("|", 1)[0].strip(): line
+        for line in output.splitlines()
+        if line.startswith(
+            ("V4 |", "V7 |", "V8 |", "V9 |", "V10 |", "V11 |", "V12 |")
+        )
+    }
+
+    for name in ("V4", "V7", "V8", "V9"):
+        _, config, _, selected, reason = prepared[name]
+        assert selected is config
+        assert reason is None
+        assert (
+            config.surface_level_min,
+            config.surface_level_max,
+            config.feature_level,
+            config.wing_root_level_min,
+            config.wing_root_level_max,
+            config.near_shell_level,
+            config.feature_angle,
+            config.n_grow,
+        ) == (5, 8, 8, 4, 7, 7, 130.0, 1)
+        assert "stack=" in lines[name]
+        assert "max_thick_to_medial_ratio=" in lines[name]
+
+    v4 = prepared["V4"][1]
+    v8 = prepared["V8"][1]
+    assert (v8.n_surface_layers, v8.expansion_ratio) == (
+        v4.n_surface_layers,
+        v4.expansion_ratio,
+    )
+    assert v8.first_layer_thickness == v4.first_layer_thickness
+    assert v8.max_thick_to_medial_ratio == 0.8
+    assert prepared["V7"][1].max_thick_to_medial_ratio == 0.5
+    assert prepared["V9"][1].max_thick_to_medial_ratio == 0.8
+
+    expected_stack_mm = (
+        MeshGenerator._total_layer_thickness(1.36006e-5, 1.2, 18) * 1000
+    )
+    assert f"stack={expected_stack_mm:.3f} mm" in lines["V7"]
+    assert f"stack={expected_stack_mm:.3f} mm" in lines["V9"]
+    assert "max_thick_to_medial_ratio=0.5" in lines["V7"]
+    assert "max_thick_to_medial_ratio=0.8" in lines["V8"]
+    assert "max_thick_to_medial_ratio=0.8" in lines["V9"]
+
+    expected_features = {
+        "V10": (180.0, 0, 0.7),
+        "V11": (130.0, 1, 0.9),
+        "V12": (180.0, 0, 0.9),
+    }
+    for name, (feature_angle, n_grow, max_face_ratio) in expected_features.items():
+        _, config, _, selected, reason = prepared[name]
+        assert selected is config
+        assert reason is None
+        assert (
+            config.surface_level_min,
+            config.surface_level_max,
+            config.feature_level,
+            config.wing_root_level_min,
+            config.wing_root_level_max,
+            config.near_shell_level,
+            config.first_layer_thickness,
+            config.n_surface_layers,
+            config.expansion_ratio,
+            config.max_thick_to_medial_ratio,
+        ) == (5, 8, 8, 4, 7, 7, 1.36006e-5, 18, 1.2, 0.5)
+        assert (config.feature_angle, config.n_grow, config.max_face_thickness_ratio) == (
+            feature_angle,
+            n_grow,
+            max_face_ratio,
+        )
+        assert f"feature_angle={feature_angle:g}" in lines[name]
+        assert f"n_grow={n_grow}" in lines[name]
+        assert f"max_face_thickness_ratio={max_face_ratio:g}" in lines[name]
+        assert "max_thick_to_medial_ratio=0.5" in lines[name]
 
 
 def _features_dict(tmp_path: Path, stl_path: Path, name: str, config: MeshConfig) -> str:
@@ -294,23 +431,6 @@ def test_histogram_note_explains_aggregate_v3_log_excerpt() -> None:
     assert "wing_surface 31400    10.5" in note
 
 
-def test_mesh_quality_counts_parse_and_keep_missing_values_distinct() -> None:
-    counts = mesh_layer_sweep._parse_mesh_quality_counts(
-        "non_ortho_faces_gt_60=12\n"
-        "non_ortho_faces_gt_65=NA\n"
-        "non_ortho_faces_gt_70=4\n"
-        "non_ortho_faces_gt_80=1\n"
-        "skewness_faces_gt_4=7\n"
-    )
-    assert counts == {
-        "non_ortho_faces_gt_60": 12,
-        "non_ortho_faces_gt_65": None,
-        "non_ortho_faces_gt_70": 4,
-        "non_ortho_faces_gt_80": 1,
-        "skewness_faces_gt_4": 7,
-    }
-
-
 def test_summary_prints_effective_features_and_quality_thresholds(capsys) -> None:
     mesh_layer_sweep._print_summary(
         [{
@@ -318,7 +438,10 @@ def test_summary_prints_effective_features_and_quality_thresholds(capsys) -> Non
             "status": "GATE_FAILED",
             "feature_angle": 130.0,
             "n_grow": 1,
+            "max_face_thickness_ratio": 0.9,
+            "max_thick_to_medial_ratio": 0.5,
             "feature_included_angle": 130.0,
+            "points_md5": "0123456789abcdef0123456789abcdef",
             "snappy_max_non_ortho": 65,
             "actual_cells": 10,
             "estimated_cells_raw": 20,
@@ -331,9 +454,12 @@ def test_summary_prints_effective_features_and_quality_thresholds(capsys) -> Non
         }]
     )
     output = capsys.readouterr().out
-    assert "checkMesh meshQualityDict maxNonOrtho=90" in output
+    assert "Quality metrics: checkMesh -allGeometry -constant" in output
     assert "runner non-orthogonality gate=70" in output
-    assert "V3_no65 | GATE_FAILED | 130.0 | 1 | 130.0 | 65" in output
+    assert (
+        "V3_no65 | GATE_FAILED | 130.0 | 1 | 0.9 | 0.5 | 130.0 | "
+        "0123456789abcdef0123456789abcdef | 65"
+    ) in output
     assert "| 2 | 1 | 0 | 0 | 3" in output
 
 
@@ -354,6 +480,25 @@ def test_first_layer_gate_distinguishes_missing_from_exceeding_values() -> None:
     ) == []
 
 
+def test_limited_non_orthogonality_gate_is_opt_in_and_count_limited() -> None:
+    gate = mesh_layer_sweep._non_ortho_gate_reasons
+
+    assert gate(70.0, 0, False) == []
+    assert gate(70.01, 1, False) == [
+        "max non-orthogonality value 70.01 exceeds limit 70"
+    ]
+    assert gate(80.0, 100, True) == []
+    assert gate(80.01, 1, True) == [
+        "max non-orthogonality value 80.01 exceeds limit 80"
+    ]
+    assert gate(75.0, 101, True) == [
+        "faces with non-orthogonality > 70 count 101 exceeds limit 100"
+    ]
+    assert gate(75.0, None, True) == [
+        "count of faces with non-orthogonality > 70 is missing"
+    ]
+
+
 def test_sweep_status_has_only_requested_values() -> None:
     statuses = {
         mesh_layer_sweep._sweep_status(True, False, False, []),
@@ -367,7 +512,7 @@ def test_sweep_status_has_only_requested_values() -> None:
             True,
             [],
             poly_mesh_available=True,
-            layer_statistics_parsed=True,
+            h1_parsed=True,
             checkmesh_parse_error="log.checkMesh is empty",
         ),
         mesh_layer_sweep._sweep_status(
@@ -376,8 +521,16 @@ def test_sweep_status_has_only_requested_values() -> None:
             True,
             [],
             poly_mesh_available=False,
-            layer_statistics_parsed=True,
+            h1_parsed=True,
             checkmesh_parse_error="log.checkMesh is missing",
+        ),
+        mesh_layer_sweep._sweep_status(
+            False,
+            False,
+            True,
+            ["max skewness value 5 exceeds limit 4"],
+            poly_mesh_available=True,
+            h1_parsed=True,
         ),
     }
     assert statuses == {
@@ -392,8 +545,17 @@ def test_sweep_status_has_only_requested_values() -> None:
         True,
         [],
         poly_mesh_available=True,
-        layer_statistics_parsed=True,
+        h1_parsed=True,
         checkmesh_parse_error="log.checkMesh is empty",
+    ) == "MESH_OK_PARSE_FAILED"
+    assert mesh_layer_sweep._sweep_status(
+        False,
+        False,
+        True,
+        [],
+        poly_mesh_available=True,
+        h1_parsed=True,
+        checkmesh_parse_error="checkMesh crashed reading meshQualityDict",
     ) == "MESH_OK_PARSE_FAILED"
     assert mesh_layer_sweep._sweep_status(
         True,
@@ -401,9 +563,17 @@ def test_sweep_status_has_only_requested_values() -> None:
         True,
         [],
         poly_mesh_available=False,
-        layer_statistics_parsed=True,
+        h1_parsed=True,
         checkmesh_parse_error="log.checkMesh is missing",
     ) == "CLUSTER_FAILED"
+    assert mesh_layer_sweep._sweep_status(
+        False,
+        False,
+        True,
+        ["max skewness value 5 exceeds limit 4"],
+        poly_mesh_available=True,
+        h1_parsed=True,
+    ) == "GATE_FAILED"
 
 
 def test_checkmesh_parse_error_names_missing_empty_and_nonzero_logs(tmp_path: Path) -> None:
@@ -411,24 +581,28 @@ def test_checkmesh_parse_error_names_missing_empty_and_nonzero_logs(tmp_path: Pa
     case_dir.mkdir()
     quality = {"max_non_ortho": None, "max_skewness": None}
 
-    assert mesh_layer_sweep._checkmesh_parse_error(case_dir, quality, False) == (
+    assert mesh_layer_sweep._checkmesh_parse_error(case_dir, quality) == (
         "log.checkMesh is missing"
     )
 
     check_log = case_dir / "log.checkMesh"
     check_log.write_text("", encoding="utf-8")
-    assert mesh_layer_sweep._checkmesh_parse_error(case_dir, quality, False) == (
+    assert mesh_layer_sweep._checkmesh_parse_error(case_dir, quality) == (
         "log.checkMesh is empty (0 bytes)"
     )
 
-    check_log.write_text("FOAM FATAL IO ERROR: invalid dictionary\n", encoding="utf-8")
+    check_log.write_text(
+        "FOAM FATAL IO ERROR: invalid dictionary\n"
+        "file: system/meshQualityDict at line 1.\n",
+        encoding="utf-8",
+    )
     (case_dir / "log.meshQualityCounts").write_text(
         "checkMesh_exit_code=1\n", encoding="utf-8"
     )
-    reason = mesh_layer_sweep._checkmesh_parse_error(case_dir, quality, False)
+    reason = mesh_layer_sweep._checkmesh_parse_error(case_dir, quality)
     assert reason == (
         "checkMesh exited with code 1; "
-        "log.checkMesh contains an OpenFOAM fatal error; "
+        "checkMesh crashed reading meshQualityDict; "
         "checkMesh values missing: max non-orthogonality and max skewness"
     )
 
@@ -508,8 +682,16 @@ def test_snappy_overwrite_false_only_changes_script_when_requested(tmp_path: Pat
         assert 'cp -r "$p/$LATEST/polyMesh" "$p/constant/polyMesh"' in promote
 
 
-def test_quality_diagnostics_are_opt_in_and_count_thresholds(tmp_path: Path) -> None:
+def test_quality_diagnostics_emit_valid_dict_and_checkmesh_log(tmp_path: Path) -> None:
     for container in ("/opt/of.sif", None):
+        default_script, _ = _mesh_slurm(
+            tmp_path / f"quality-default-{bool(container)}",
+            container,
+            True,
+        )
+        assert "checkMesh -allGeometry -constant" in default_script
+        assert "-meshQuality" not in default_script
+
         script, case_dir = _mesh_slurm(
             tmp_path / f"quality-{bool(container)}",
             container,
@@ -519,18 +701,26 @@ def test_quality_diagnostics_are_opt_in_and_count_thresholds(tmp_path: Path) -> 
         diagnostics = (case_dir / "mesh_quality_diagnostics.sh").read_text(
             encoding="utf-8"
         )
-
         assert "bash mesh_quality_diagnostics.sh" in script
-        assert "checkMesh -allGeometry -constant -writeFields '(nonOrthoAngle skewness)'" in diagnostics
-        assert "checkMesh -allGeometry -constant -meshQuality" in diagnostics
+        assert "bash mesh_quality_diagnostics.sh" in script
+        assert "-meshQuality" not in script
+        assert "checkMesh -allGeometry -constant > log.checkMesh 2>&1" in diagnostics
+        assert "-meshQuality" not in diagnostics
         assert "write_quality_dict 90 1e30 1e30" in diagnostics
-        assert "object meshQualityDict;" in diagnostics
         assert "checkMesh_exit_code=$checkmesh_rc" in diagnostics
-        assert '${label}_exit_code=$checkmesh_rc' in diagnostics
-        assert "for threshold in 60 65 70 80" in diagnostics
-        assert 'run_quality_check "non_ortho_faces_gt_$threshold"' in diagnostics
-        assert "skewness_faces_gt_4" in diagnostics
-        assert "This checkMesh build does not support -writeFields" in diagnostics
+        dict_start = diagnostics.index("cat > system/meshQualityDict <<EOF\n")
+        dict_start += len("cat > system/meshQualityDict <<EOF\n")
+        dict_end = diagnostics.index("\nEOF\n", dict_start)
+        generated_dict = diagnostics[dict_start:dict_end]
+        assert generated_dict.startswith(
+            'FoamFile\n{\n'
+            '    version 2.0;\n'
+            '    format ascii;\n'
+            '    class dictionary;\n'
+            '    location "system";\n'
+            '    object meshQualityDict;\n'
+            '}\n'
+        )
 
 
 def test_v1n_is_v1_with_snappy_overwrite_false_and_is_cluster_only(tmp_path: Path) -> None:
@@ -597,6 +787,7 @@ def test_csv_writer_fills_missing_fields_with_na(tmp_path: Path) -> None:
     assert row["variant"] == "V1"
     assert row["status"] == "SKIPPED"
     assert row["remote_case_dir"] == "NA"
+    assert row["points_md5"] == "NA"
     assert row["actual_cells"] == "NA"
     assert row["first_cell_height_reason"] == "NA"
     assert row["first_layer_p90_um"] == "NA"
@@ -620,6 +811,36 @@ def test_summary_csv_records_remote_case_dir_only_when_available(tmp_path: Path)
 
     assert rows[0]["remote_case_dir"] == "/remote/sweep/V0"
     assert rows[1]["remote_case_dir"] == "NA"
+
+
+def test_run_sweep_prints_and_records_points_md5(monkeypatch, tmp_path: Path, capsys) -> None:
+    variant = mesh_layer_sweep.VARIANTS["V10"]
+    config = mesh_layer_sweep.build_variant_config(variant)
+    preflight = {"V10": (variant, config, {"final": 1}, config, None)}
+    monkeypatch.setattr(mesh_layer_sweep, "_preflight_variants", lambda *_args: preflight)
+    monkeypatch.setattr(
+        mesh_layer_sweep,
+        "_mesh_variant",
+        lambda *_args, **_kwargs: {"variant": "V10", "status": "COMPLETE"},
+    )
+
+    points = b"mesh-points"
+    points_path = tmp_path / "V10" / "constant" / "polyMesh" / "points"
+    points_path.parent.mkdir(parents=True)
+    points_path.write_bytes(points)
+    expected_md5 = hashlib.md5(points).hexdigest()
+
+    rows = mesh_layer_sweep.run_sweep(
+        {"surface": "unused", "root": None},
+        tmp_path,
+        variant_names=("V10",),
+    )
+    output = capsys.readouterr().out
+    assert rows[0]["points_md5"] == expected_md5
+    assert f"V10 constant/polyMesh/points md5: {expected_md5}" in output
+    with (tmp_path / "summary.csv").open(newline="", encoding="utf-8") as source:
+        row = next(csv.DictReader(source))
+    assert row["points_md5"] == expected_md5
 
 
 def test_log_layer_histogram_parser_returns_histogram_and_section() -> None:

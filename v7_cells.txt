@@ -1,0 +1,39 @@
+﻿Cell size distribution: results\mesh_sweep\20261112_v7_v9\V7
+Cell count: 3,561,714
+Total volume: 59999.9981 m^3
+
+Equivalent edge length (size bins use lower-inclusive cutoffs)
+Bin (mm)                 Cell count     Total volume (m^3)
+-------------------- -------------- ----------------------
+under 0.25                      230         2.79558314e-09
+0.25-0.5                    176,013         1.25951073e-05
+0.5-1                       561,088         0.000228528153
+1-2                         363,492          0.00108112018
+2-4                       1,104,595           0.0337829304
+4-8                          80,310           0.0196406087
+8-16                         75,176            0.146798167
+16-32                        13,772            0.214905019
+32-64                         6,007            0.749420248
+64-128                      222,831             222.249014
+128 and larger              958,200             59776.5832
+
+Distance to nearest wing_surface.stl vertex (upper bounds inclusive)
+Distance bin (mm)        Cell count
+-------------------- --------------
+0-5                         587,967
+>5-20                       707,305
+>20-65.7                    878,309
+>65.7-197                   184,254
+>197-500                     22,479
+>500-2000                    19,848
+>2000                     1,161,552
+
+WakeBox cell centres (inclusive bounds: min -0.05 -0.05 -0.15, max 0.75 0.85 0.15 m)
+Region                   Cell count
+-------------------- --------------
+Inside                    1,928,430
+Outside                   1,633,284
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v7_cells\equivalent_size_bins.csv
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v7_cells\surface_distance_bins.csv
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v7_cells\wake_box_counts.csv
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v7_cells\cell_size_distribution.txt

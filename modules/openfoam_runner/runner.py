@@ -24,7 +24,8 @@ from .case_generator import (
 from .extractor import Extractor
 from .cluster_runner import ClusterRunner, ClusterConfig
 from .parse_mesh_summary import (
-    faces_with_layers_histogram, is_minor_check_mesh_failure, parse_mesh_summary,
+    faces_with_layers_histogram, is_minor_check_mesh_failure, parse_checkmesh_cell_count,
+    parse_mesh_summary,
 )
 import logging
 
@@ -174,9 +175,9 @@ def parse_layer_statistics(log_path: str, mesh_config: MeshConfig | None = None)
     if not check_text:
         report.reasons.append("Missing checkMesh result")
     else:
-        check_cell_matches = re.findall(r"(?:nCells|cells)\s*[:=]\s*(\d+)", check_text, re.IGNORECASE)
-        if check_cell_matches:
-            report.n_cells = int(check_cell_matches[-1])
+        check_cells = parse_checkmesh_cell_count(check_text)
+        if check_cells is not None:
+            report.n_cells = check_cells
         ortho_matches = re.findall(r"Mesh non-orthogonality Max:\s*([\d.eE+-]+)", check_text)
         skew_matches = re.findall(r"Max skewness\s*=\s*([\d.eE+-]+)", check_text)
         if ortho_matches:

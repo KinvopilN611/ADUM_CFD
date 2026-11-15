@@ -12,6 +12,16 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
+def parse_checkmesh_cell_count(text):
+    """Return a standalone checkMesh total-cell count, ignoring unrelated cell metrics."""
+    matches = re.findall(
+        r"^\s*(?:nCells|cells)\s*[:=]\s*([\d,]+)\s*$",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    return int(matches[-1].replace(",", "")) if matches else None
+
+
 def is_minor_check_mesh_failure(
     passed: bool,
     failed_checks: List[str],
@@ -202,9 +212,9 @@ def parse_mesh_summary(case_dir: Path) -> dict:
         if before_layers:
             summary["castellated_cells"] = int(before_layers[-1].group(1))
 
-    check_cell_matches = re.findall(r"(?:nCells|cells)\s*[:=]\s*(\d+)", check, re.IGNORECASE)
-    if check_cell_matches:
-        summary["n_cells"] = int(check_cell_matches[-1])
+    check_cells = parse_checkmesh_cell_count(check)
+    if check_cells is not None:
+        summary["n_cells"] = check_cells
     ortho = re.findall(r"Mesh non-orthogonality Max:\s*([\d.eE+-]+)", check)
     skew = re.findall(r"Max skewness\s*=\s*([\d.eE+-]+)", check)
     if ortho:

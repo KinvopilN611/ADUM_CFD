@@ -3056,7 +3056,8 @@ subsetFeatures
         dst_tri = os.path.join(self.case_dir, "constant", "triSurface")
         if os.path.exists(dst_tri):
             shutil.rmtree(dst_tri)
-        shutil.copytree(src_tri, dst_tri)
+        if os.path.isdir(src_tri):
+            shutil.copytree(src_tri, dst_tri)
 
         # Copy essential system files
         sys_files = [

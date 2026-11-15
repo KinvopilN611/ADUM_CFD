@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from scripts.first_layer_stats import (
+    _face_skewness,
     _iter_face_rows,
     _read_numeric_list,
     analyze_case,
@@ -133,6 +134,9 @@ def test_internal_face_non_orthogonality_and_outputs(tmp_path: Path) -> None:
     assert result["overall"]["count_gt_65"] == 2
     assert result["overall"]["count_gt_70"] == 0
     assert result["overall"]["count_gt_80"] == 0
+    assert result["skewness"]["count"] == 16
+    assert result["skewness"]["max"] is not None
+    assert result["skewness"]["count_gt_4"] == 6
     assert result["adjacent_face_count"] == 1
     assert len(result["chordwise"]) == len(result["spanwise"]) == 10
     assert sum(item["count"] for item in result["chordwise"]) == 1
@@ -145,6 +149,22 @@ def test_internal_face_non_orthogonality_and_outputs(tmp_path: Path) -> None:
     assert "DATASET POLYDATA" in vtk
     assert "POLYGONS 1" in vtk
     assert "SCALARS non_orthogonality_deg double 1" in vtk
+
+
+def test_internal_face_skewness_counts_values_above_four() -> None:
+    vertices = np.array(
+        [[[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0],
+          [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]]]
+    )
+    skewness = _face_skewness(
+        vertices,
+        np.array([[0.0, 0.0, 0.0]]),
+        np.array([[0.0, 0.0, 1.0]]),
+        np.array([[0.0, 0.0, -1.0]]),
+        np.array([[10.0, 0.0, 0.1]]),
+    )
+
+    assert skewness[0] > 4.0
 
 
 def test_reads_compressed_ascii_poly_mesh_file(tmp_path: Path) -> None:

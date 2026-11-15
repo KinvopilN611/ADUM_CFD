@@ -31,7 +31,8 @@ _COMPARED_FIELDS = (
     "surface_level_min", "surface_level_max", "feature_level", "near_shell_level",
     "wing_root_level_min", "wing_root_level_max", "layer_target_fraction",
     "feature_angle", "n_grow", "feature_included_angle", "snappy_overwrite",
-    "n_surface_layers", "expansion_ratio",
+    "auto_layer_stack", "first_layer_thickness", "n_surface_layers", "expansion_ratio",
+    "max_thick_to_medial_ratio",
 )
 _JOB_ID_PATTERN = re.compile(r"(?:Submitted batch job|SLURM_JOB_ID[=:]?)\s*(\d+)")
 

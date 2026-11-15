@@ -562,6 +562,25 @@ def test_parse_mesh_summary_handles_real_openfoam11_layer_log(tmp_path):
     assert "faces_with_layers_histogram" not in summary  # no field written -> raw table is the fallback
 
 
+def test_cell_count_parsers_ignore_unrelated_checkmesh_cell_metrics(tmp_path):
+    (tmp_path / "log.snappyHexMesh").write_text(
+        "Castellated mesh : cells:3000000\n"
+        "Layer mesh : cells:3660000\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "log.checkMesh").write_text(
+        "nCells: 3660000\n"
+        "maximum cells = 58756\n"
+        "Mesh non-orthogonality Max: 45.0\n"
+        "Max skewness = 1.2\n"
+        "Mesh OK.\n",
+        encoding="utf-8",
+    )
+
+    assert parse_mesh_quality(str(tmp_path), reference_config())["n_cells"] == 3_660_000
+    assert parse_mesh_summary(tmp_path)["n_cells"] == 3_660_000
+
+
 @pytest.mark.parametrize("binary", [False, True])
 def test_layer_histogram_from_field(tmp_path, binary):
     values = [20.0] * 7 + [3.0] * 2 + [0.0]

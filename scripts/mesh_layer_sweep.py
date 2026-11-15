@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import logging
 import math
@@ -27,6 +28,8 @@ for module_path in (ROOT, ROOT / "modules"):
         sys.path.insert(0, str(module_path))
 
 from modules.openfoam_runner.case_generator import (
+    DOMAIN_MAX,
+    DOMAIN_MIN,
     FEATURE_EDGE_ESTIMATE_NOTE,
     MeshConfig,
     MeshGenerator,
@@ -39,15 +42,21 @@ from modules.openfoam_runner.parse_mesh_summary import (
     read_patch_scalar_field,
 )
 from modules.openfoam_runner.runner import parse_mesh_quality
-from scripts.first_layer_stats import analyze_case
+from scripts.first_layer_stats import analyze_case, analyze_mesh_quality
 
 logger = logging.getLogger("mesh_layer_sweep")
 
 SWEEP_MAX_FINAL_CELLS = 4_000_000
 SWEEP_FIRST_LAYER_THICKNESS = 1.3600575153079221e-05
 SWEEP_BACKGROUND = (188, 50, 100)
+V13_REFINEMENT_BOX_MIN = (-2.0, -1.0, -1.0)
+V13_REFINEMENT_BOX_MAX = (12.0, 8.0, 1.0)
+V13_CORE_CELL_SIZE_M = 0.4
+V13_MAX_CELL_GROWTH = 1.15
 CHECKMESH_MAX_NON_ORTHO = 90.0
 RUNNER_MAX_NON_ORTHO = 70.0
+LIMITED_RUNNER_MAX_NON_ORTHO = 80.0
+LIMITED_RUNNER_MAX_FACES_GT_70 = 100
 QUALITY_COUNT_FIELDS = (
     "non_ortho_faces_gt_60",
     "non_ortho_faces_gt_65",
@@ -60,8 +69,11 @@ CSV_FIELDS = (
     "variant",
     "remote_case_dir",
     "status",
+    "points_md5",
     "feature_angle",
     "n_grow",
+    "max_face_thickness_ratio",
+    "max_thick_to_medial_ratio",
     "feature_included_angle",
     "snappy_max_non_ortho",
     "checkmesh_max_non_ortho",
@@ -125,6 +137,33 @@ class SweepVariant:
     overrides: tuple[tuple[str, Any], ...] = ()
     # Skip only when the raw (uncorrected) estimate exceeds this; bypasses the coarsening ladder.
     raw_estimate_limit: int | None = None
+    block_mesh_layout: str | None = None
+    near_shell_distance_m: float | None = None
+
+
+V7_OVERRIDES = (
+    ("layer_target_fraction", 0.5),
+    ("near_shell_level", 7),
+    ("feature_angle", 130.0),
+    ("n_grow", 1),
+    ("auto_layer_stack", False),
+    ("first_layer_thickness", 1.36006e-5),
+    ("n_surface_layers", 18),
+    ("expansion_ratio", 1.2),
+    ("max_thick_to_medial_ratio", 0.5),
+)
+
+V10_V13_V14_OVERRIDES = (
+    ("layer_target_fraction", 0.5),
+    ("near_shell_level", 7),
+    ("feature_angle", 180.0),
+    ("n_grow", 0),
+    ("auto_layer_stack", False),
+    ("first_layer_thickness", 1.36006e-5),
+    ("n_surface_layers", 18),
+    ("expansion_ratio", 1.2),
+    ("max_thick_to_medial_ratio", 0.5),
+)
 
 
 VARIANTS = {
@@ -146,6 +185,88 @@ VARIANTS = {
                 ("near_shell_level", 7),
                 ("feature_angle", 130.0),
                 ("n_grow", 1),
+            ),
+        ),
+        SweepVariant(
+            "V7", (5, 8), 8, (4, 7),
+            V7_OVERRIDES,
+        ),
+        SweepVariant(
+            "V13", (5, 8), 8, (4, 7),
+            V10_V13_V14_OVERRIDES,
+            block_mesh_layout="graded_multiblock",
+        ),
+        SweepVariant(
+            "V14", (5, 8), 8, (4, 7),
+            V10_V13_V14_OVERRIDES,
+            near_shell_distance_m=0.030,
+        ),
+        SweepVariant(
+            "V8", (5, 8), 8, (4, 7),
+            (
+                ("layer_target_fraction", 0.5),
+                ("near_shell_level", 7),
+                ("feature_angle", 130.0),
+                ("n_grow", 1),
+                ("max_thick_to_medial_ratio", 0.8),
+            ),
+        ),
+        SweepVariant(
+            "V9", (5, 8), 8, (4, 7),
+            (
+                ("layer_target_fraction", 0.5),
+                ("near_shell_level", 7),
+                ("feature_angle", 130.0),
+                ("n_grow", 1),
+                ("auto_layer_stack", False),
+                ("first_layer_thickness", 1.36006e-5),
+                ("n_surface_layers", 18),
+                ("expansion_ratio", 1.2),
+                ("max_thick_to_medial_ratio", 0.8),
+            ),
+        ),
+        SweepVariant(
+            "V10", (5, 8), 8, (4, 7),
+            (
+                ("layer_target_fraction", 0.5),
+                ("near_shell_level", 7),
+                ("feature_angle", 180.0),
+                ("n_grow", 0),
+                ("auto_layer_stack", False),
+                ("first_layer_thickness", 1.36006e-5),
+                ("n_surface_layers", 18),
+                ("expansion_ratio", 1.2),
+                ("max_thick_to_medial_ratio", 0.5),
+            ),
+        ),
+        SweepVariant(
+            "V11", (5, 8), 8, (4, 7),
+            (
+                ("layer_target_fraction", 0.5),
+                ("near_shell_level", 7),
+                ("feature_angle", 130.0),
+                ("n_grow", 1),
+                ("auto_layer_stack", False),
+                ("first_layer_thickness", 1.36006e-5),
+                ("n_surface_layers", 18),
+                ("expansion_ratio", 1.2),
+                ("max_thick_to_medial_ratio", 0.5),
+                ("max_face_thickness_ratio", 0.9),
+            ),
+        ),
+        SweepVariant(
+            "V12", (5, 8), 8, (4, 7),
+            (
+                ("layer_target_fraction", 0.5),
+                ("near_shell_level", 7),
+                ("feature_angle", 180.0),
+                ("n_grow", 0),
+                ("auto_layer_stack", False),
+                ("first_layer_thickness", 1.36006e-5),
+                ("n_surface_layers", 18),
+                ("expansion_ratio", 1.2),
+                ("max_thick_to_medial_ratio", 0.5),
+                ("max_face_thickness_ratio", 0.9),
             ),
         ),
         SweepVariant(
@@ -213,6 +334,236 @@ def build_variant_config(variant: SweepVariant) -> MeshConfig:
         setattr(config, name, value)
     config.revalidate()
     return config
+
+
+def _geometric_series_sum(cell_count: int, growth: float) -> float:
+    if math.isclose(growth, 1.0):
+        return float(cell_count)
+    return math.expm1(cell_count * math.log(growth)) / (growth - 1.0)
+
+
+def _graded_outer_block(length: float, base_cell_size: float) -> tuple[int, float]:
+    equivalent_cells = length / base_cell_size
+    cell_count = None
+    for candidate in range(1, math.ceil(equivalent_cells) + 1):
+        if (
+            candidate <= equivalent_cells + 1e-10
+            and _geometric_series_sum(candidate, V13_MAX_CELL_GROWTH)
+            >= equivalent_cells - 1e-10
+        ):
+            cell_count = candidate
+            break
+    if cell_count is None:
+        raise ValueError(f"Could not grade a {length:g} m block from {base_cell_size:g} m")
+
+    if math.isclose(equivalent_cells, cell_count, rel_tol=0.0, abs_tol=1e-10):
+        return cell_count, 1.0
+    low, high = 1.0, V13_MAX_CELL_GROWTH
+    for _ in range(80):
+        growth = (low + high) / 2.0
+        if _geometric_series_sum(cell_count, growth) < equivalent_cells:
+            low = growth
+        else:
+            high = growth
+    return cell_count, (low + high) / 2.0
+
+
+def _v13_axis_segments(
+    axis: int,
+) -> tuple[list[tuple[float, float, int, float]], tuple[float, float]]:
+    domain_min = DOMAIN_MIN[axis]
+    domain_max = DOMAIN_MAX[axis]
+    core_min = max(
+        domain_min,
+        V13_REFINEMENT_BOX_MIN[axis] - V13_CORE_CELL_SIZE_M,
+    )
+    core_max = min(
+        domain_max,
+        V13_REFINEMENT_BOX_MAX[axis] + V13_CORE_CELL_SIZE_M,
+    )
+    if core_max <= core_min:
+        raise ValueError(f"V13 uniform core has no cells along axis {axis}")
+
+    core_cells_float = (core_max - core_min) / V13_CORE_CELL_SIZE_M
+    core_cells = round(core_cells_float)
+    if not math.isclose(core_cells_float, core_cells, rel_tol=0.0, abs_tol=1e-10):
+        raise ValueError(
+            f"V13 uniform core length {core_max - core_min:g} m is not an integer "
+            f"multiple of {V13_CORE_CELL_SIZE_M:g} m along axis {axis}"
+        )
+
+    segments: list[tuple[float, float, int, float]] = []
+    if core_min > domain_min:
+        count, growth = _graded_outer_block(
+            core_min - domain_min, V13_CORE_CELL_SIZE_M
+        )
+        segments.append((domain_min, core_min, count, growth ** (-(count - 1))))
+    segments.append((core_min, core_max, core_cells, 1.0))
+    if core_max < domain_max:
+        count, growth = _graded_outer_block(
+            domain_max - core_max, V13_CORE_CELL_SIZE_M
+        )
+        segments.append((core_max, domain_max, count, growth ** (count - 1)))
+    return segments, (core_min, core_max)
+
+
+def _v13_block_mesh_layout() -> dict[str, Any]:
+    axes = [_v13_axis_segments(axis) for axis in range(3)]
+    segments = [axis[0] for axis in axes]
+    axis_divisions = tuple(sum(segment[2] for segment in axis) for axis in segments)
+    return {
+        "segments": segments,
+        "core_bounds": tuple(axis[1] for axis in axes),
+        "axis_divisions": axis_divisions,
+        "background_cell_count": math.prod(axis_divisions),
+    }
+
+
+def _v13_block_mesh_dict() -> str:
+    layout = _v13_block_mesh_layout()
+    segments = layout["segments"]
+    edges = [
+        [axis_segments[0][0], *(segment[1] for segment in axis_segments)]
+        for axis_segments in segments
+    ]
+    x_edges, y_edges, z_edges = edges
+    n_x, n_y, n_z = (len(axis) for axis in segments)
+
+    def vertex_id(i: int, j: int, k: int) -> int:
+        return (k * len(y_edges) + j) * len(x_edges) + i
+
+    vertices = [
+        (x, y, z)
+        for z in z_edges
+        for y in y_edges
+        for x in x_edges
+    ]
+    blocks = []
+    patches: dict[str, list[tuple[int, int, int, int]]] = {
+        "inlet": [],
+        "outlet": [],
+        "symmetry": [],
+        "farfield": [],
+    }
+    for i, x_segment in enumerate(segments[0]):
+        for j, y_segment in enumerate(segments[1]):
+            for k, z_segment in enumerate(segments[2]):
+                block_vertices = (
+                    vertex_id(i, j, k),
+                    vertex_id(i + 1, j, k),
+                    vertex_id(i + 1, j + 1, k),
+                    vertex_id(i, j + 1, k),
+                    vertex_id(i, j, k + 1),
+                    vertex_id(i + 1, j, k + 1),
+                    vertex_id(i + 1, j + 1, k + 1),
+                    vertex_id(i, j + 1, k + 1),
+                )
+                blocks.append(
+                    "    hex ({}) ({} {} {}) simpleGrading ({:.12g} {:.12g} {:.12g});".format(
+                        " ".join(map(str, block_vertices)),
+                        x_segment[2],
+                        y_segment[2],
+                        z_segment[2],
+                        x_segment[3],
+                        y_segment[3],
+                        z_segment[3],
+                    )
+                )
+                if i == 0:
+                    patches["inlet"].append(tuple(block_vertices[index] for index in (0, 4, 7, 3)))
+                if i == n_x - 1:
+                    patches["outlet"].append(tuple(block_vertices[index] for index in (1, 2, 6, 5)))
+                if j == 0:
+                    patches["symmetry"].append(tuple(block_vertices[index] for index in (0, 1, 5, 4)))
+                if j == n_y - 1:
+                    patches["farfield"].append(tuple(block_vertices[index] for index in (3, 7, 6, 2)))
+                if k == 0:
+                    patches["farfield"].append(tuple(block_vertices[index] for index in (0, 1, 2, 3)))
+                if k == n_z - 1:
+                    patches["farfield"].append(tuple(block_vertices[index] for index in (4, 5, 6, 7)))
+
+    lines = [
+        "FoamFile",
+        "{",
+        "    version 2.0;",
+        "    format ascii;",
+        "    class dictionary;",
+        '    location "system";',
+        "    object blockMeshDict;",
+        "}",
+        "",
+        "convertToMeters 1;",
+        "",
+        "vertices",
+        "(",
+        *(
+            f"    ({x:.15g} {y:.15g} {z:.15g})"
+            for x, y, z in vertices
+        ),
+        ");",
+        "",
+        "blocks",
+        "(",
+        *blocks,
+        ");",
+        "",
+        "edges ();",
+        "",
+        "boundary",
+        "(",
+    ]
+    for patch, faces in patches.items():
+        patch_type = "symmetry" if patch == "symmetry" else "patch"
+        lines.extend(
+            [
+                f"    {patch}",
+                "    {",
+                f"        type {patch_type};",
+                "        faces",
+                "        (",
+                *(
+                    "            (" + " ".join(map(str, face)) + ")"
+                    for face in faces
+                ),
+                "        );",
+                "    }",
+            ]
+        )
+    lines.extend([" );", "", "mergePatchPairs ();", ""])
+    return "\n".join(lines)
+
+
+def _variant_snappy_context(context: dict[str, Any], variant: SweepVariant) -> dict[str, Any]:
+    if variant.near_shell_distance_m is not None:
+        context["dist_near"] = f"{variant.near_shell_distance_m:.4f}"
+    return context
+
+
+class _SweepMeshGenerator(MeshGenerator):
+    def __init__(
+        self,
+        base_dir: str,
+        stl_info: dict[str, str | None],
+        mesh_config: MeshConfig,
+        variant: SweepVariant,
+    ) -> None:
+        super().__init__(base_dir, stl_info, mesh_config)
+        self.sweep_variant = variant
+
+    def _write_block_mesh_dict(self, cfg: MeshConfig) -> None:
+        if self.sweep_variant.block_mesh_layout == "graded_multiblock":
+            self._write_file("system/blockMeshDict", _v13_block_mesh_dict())
+            return
+        super()._write_block_mesh_dict(cfg)
+
+    def _snappy_template_context(
+        self,
+        cfg: MeshConfig,
+        add_layers: bool,
+        castellated_only: bool,
+    ) -> dict[str, Any]:
+        context = super()._snappy_template_context(cfg, add_layers, castellated_only)
+        return _variant_snappy_context(context, self.sweep_variant)
 
 
 def _effective_feature_included_angle(config: MeshConfig) -> float:
@@ -306,22 +657,64 @@ def _first_layer_gate_reasons(
     return reasons
 
 
+def _non_ortho_gate_reasons(
+    max_non_ortho: float | None,
+    faces_gt_70: int | None,
+    allow_limited_non_ortho: bool,
+) -> list[str]:
+    if max_non_ortho is None:
+        return ["max non-orthogonality value missing"]
+    if max_non_ortho <= RUNNER_MAX_NON_ORTHO:
+        return []
+    if not allow_limited_non_ortho:
+        return [
+            f"max non-orthogonality value {max_non_ortho:g} exceeds limit "
+            f"{RUNNER_MAX_NON_ORTHO:g}"
+        ]
+    if max_non_ortho > LIMITED_RUNNER_MAX_NON_ORTHO:
+        return [
+            f"max non-orthogonality value {max_non_ortho:g} exceeds limit "
+            f"{LIMITED_RUNNER_MAX_NON_ORTHO:g}"
+        ]
+    if faces_gt_70 is None:
+        return ["count of faces with non-orthogonality > 70 is missing"]
+    if faces_gt_70 > LIMITED_RUNNER_MAX_FACES_GT_70:
+        return [
+            f"faces with non-orthogonality > 70 count {faces_gt_70} exceeds limit "
+            f"{LIMITED_RUNNER_MAX_FACES_GT_70}"
+        ]
+    return []
+
+
 def _sweep_status(
     mesh_ran: bool,
     parse_failed: bool,
     is_cluster: bool,
     gate_reasons: list[str],
     poly_mesh_available: bool = True,
-    layer_statistics_parsed: bool = False,
+    h1_parsed: bool = False,
     checkmesh_parse_error: str | None = None,
 ) -> str:
-    if is_cluster and (not mesh_ran or not poly_mesh_available):
+    if is_cluster and not poly_mesh_available:
+        return "CLUSTER_FAILED"
+    if checkmesh_parse_error and poly_mesh_available and h1_parsed:
+        return "MESH_OK_PARSE_FAILED"
+    if is_cluster and not mesh_ran and not (
+        poly_mesh_available and h1_parsed and gate_reasons
+    ):
         return "CLUSTER_FAILED"
     if not mesh_ran:
         return "GATE_FAILED"
-    if parse_failed or (checkmesh_parse_error and layer_statistics_parsed):
+    if parse_failed or checkmesh_parse_error:
         return "MESH_OK_PARSE_FAILED"
     return "GATE_FAILED" if gate_reasons else "COMPLETE"
+
+
+def _points_md5(case_dir: Path) -> str | None:
+    points_path = case_dir / "constant" / "polyMesh" / "points"
+    if not points_path.is_file():
+        return None
+    return hashlib.md5(points_path.read_bytes()).hexdigest()
 
 
 def _infer_first_layer_and_y_plus(
@@ -409,19 +802,6 @@ def _layer_histogram_parse_note(log_text: str) -> str:
     )
 
 
-def _parse_mesh_quality_counts(log_text: str) -> dict[str, int | None]:
-    counts = {field: None for field in QUALITY_COUNT_FIELDS}
-    for line in log_text.splitlines():
-        match = re.match(
-            r"\s*(non_ortho_faces_gt_(?:60|65|70|80)|skewness_faces_gt_4)=(\d+|NA)\s*$",
-            line,
-        )
-        if match:
-            field, value = match.groups()
-            counts[field] = int(value) if value.isdigit() else None
-    return counts
-
-
 def _poly_mesh_available(case_dir: Path) -> bool:
     mesh_dir = Path(case_dir) / "constant" / "polyMesh"
     required = ("points", "faces", "owner", "neighbour", "boundary")
@@ -434,7 +814,6 @@ def _poly_mesh_available(case_dir: Path) -> bool:
 def _checkmesh_parse_error(
     case_dir: Path,
     quality: dict[str, Any],
-    collect_quality_counts: bool,
 ) -> str | None:
     log_path = Path(case_dir) / "log.checkMesh"
     if not log_path.is_file():
@@ -451,7 +830,12 @@ def _checkmesh_parse_error(
         exit_match = re.search(r"(?m)^checkMesh_exit_code=(\d+)\s*$", counts_text)
         if exit_match and int(exit_match.group(1)) != 0:
             errors.append(f"checkMesh exited with code {exit_match.group(1)}")
-    if re.search(r"FOAM FATAL (?:IO )?ERROR|FOAM exiting", log_text, re.IGNORECASE):
+    if (
+        re.search(r"FOAM FATAL IO ERROR", log_text, re.IGNORECASE)
+        and re.search(r"meshQualityDict", log_text, re.IGNORECASE)
+    ):
+        errors.append("checkMesh crashed reading meshQualityDict")
+    elif re.search(r"FOAM FATAL (?:IO )?ERROR|FOAM exiting", log_text, re.IGNORECASE):
         errors.append("log.checkMesh contains an OpenFOAM fatal error")
     if quality.get("max_non_ortho") is None or quality.get("max_skewness") is None:
         missing = []
@@ -461,18 +845,6 @@ def _checkmesh_parse_error(
             missing.append("max skewness")
         errors.append("checkMesh values missing: " + " and ".join(missing))
 
-    if collect_quality_counts:
-        if not counts_path.is_file():
-            errors.append("log.meshQualityCounts is missing")
-        elif not counts_text.strip():
-            errors.append("log.meshQualityCounts is empty (0 bytes)")
-        else:
-            counts = _parse_mesh_quality_counts(counts_text)
-            missing_counts = [name for name, value in counts.items() if value is None]
-            if missing_counts:
-                errors.append(
-                    "mesh-quality count values missing: " + ", ".join(missing_counts)
-                )
     return "; ".join(errors) or None
 
 
@@ -527,17 +899,25 @@ def _base_row(
     estimate: dict,
     status: str,
     reasons: str | None,
+    allow_limited_non_ortho: bool = False,
 ) -> dict[str, Any]:
     return {
         "variant": variant.name,
         "remote_case_dir": "NA",
         "status": status,
+        "points_md5": None,
         "feature_angle": config.feature_angle,
         "n_grow": config.n_grow,
+        "max_face_thickness_ratio": config.max_face_thickness_ratio,
+        "max_thick_to_medial_ratio": config.max_thick_to_medial_ratio,
         "feature_included_angle": _effective_feature_included_angle(config),
         "snappy_max_non_ortho": config.max_non_ortho,
         "checkmesh_max_non_ortho": CHECKMESH_MAX_NON_ORTHO,
-        "runner_max_non_ortho": RUNNER_MAX_NON_ORTHO,
+        "runner_max_non_ortho": (
+            LIMITED_RUNNER_MAX_NON_ORTHO
+            if allow_limited_non_ortho
+            else RUNNER_MAX_NON_ORTHO
+        ),
         "estimated_cells_raw": estimate["final"],
         "first_layer_p90_max_factor": config.first_layer_p90_max_factor,
         "first_layer_p99_max_factor": config.first_layer_p99_max_factor,
@@ -569,7 +949,6 @@ def _recover_completed_mesh(
             "log.checkMesh",
             "log.meshQualityCounts",
             "log.meshQualityDict",
-            "log.checkMeshFields",
         ):
             try:
                 cluster_runner.download_dir(
@@ -600,11 +979,12 @@ def _mesh_variant(
     n_cores: int,
     cluster_runner: ClusterRunner | None = None,
     remote_base_dir: str | None = None,
+    allow_limited_non_ortho: bool = False,
 ) -> dict[str, Any]:
     case_dir = output_dir / variant.name
     if cluster_runner is not None:
         selected.collect_mesh_quality_counts = True
-    generator = MeshGenerator(str(case_dir), geometry, selected)
+    generator = _SweepMeshGenerator(str(case_dir), geometry, selected, variant)
     start = time.perf_counter()
     run_error = None
     parse_failed = False
@@ -645,6 +1025,22 @@ def _mesh_variant(
     surface = report["patches"].get("wing_surface", {})
     faces = surface.get("faces")
     actual_cells = quality.get("n_cells") or None
+    mesh_quality_stats = None
+    mesh_quality_error = None
+    try:
+        mesh_quality_stats = analyze_mesh_quality(case_dir)
+    except (OSError, ValueError, IndexError) as exc:
+        mesh_quality_error = str(exc)
+    max_non_ortho = (
+        mesh_quality_stats["overall"]["max_deg"]
+        if mesh_quality_stats is not None
+        else quality.get("max_non_ortho")
+    )
+    max_skewness = (
+        mesh_quality_stats["skewness"]["max"]
+        if mesh_quality_stats is not None
+        else quality.get("max_skewness")
+    )
     area = 0.0
     if geometry.get("surface"):
         import trimesh
@@ -659,6 +1055,10 @@ def _mesh_variant(
         else ""
     )
     gate_reasons = []
+    if mesh_quality_error:
+        gate_reasons.append(
+            f"local mesh-quality values could not be parsed: {mesh_quality_error}"
+        )
     if actual_cells is None:
         gate_reasons.append("actual cell count value missing")
     if faces is None:
@@ -674,14 +1074,20 @@ def _mesh_variant(
             gate_reasons.append("checkMesh pass value missing")
         elif not report.get("check_mesh_passed"):
             gate_reasons.append("checkMesh pass value failed")
-    for label, value, limit in (
-        ("max non-orthogonality", quality.get("max_non_ortho"), 70.0),
-        ("max skewness", quality.get("max_skewness"), 4.0),
-    ):
-        if value is None:
-            gate_reasons.append(f"{label} value missing")
-        elif value > limit:
-            gate_reasons.append(f"{label} value {value:g} exceeds limit {limit:g}")
+    faces_gt_70 = (
+        mesh_quality_stats["overall"]["count_gt_70"]
+        if mesh_quality_stats is not None
+        else None
+    )
+    gate_reasons.extend(
+        _non_ortho_gate_reasons(
+            max_non_ortho, faces_gt_70, allow_limited_non_ortho
+        )
+    )
+    if max_skewness is None:
+        gate_reasons.append("max skewness value missing")
+    elif max_skewness > 4.0:
+        gate_reasons.append(f"max skewness value {max_skewness:g} exceeds limit 4")
     if not snappy_text:
         gate_reasons.append("snappyHexMesh completion value missing")
     elif "Finished meshing without any errors" not in snappy_text and not re.search(
@@ -713,11 +1119,7 @@ def _mesh_variant(
             )
         )
 
-    checkmesh_parse_error = _checkmesh_parse_error(
-        case_dir,
-        quality,
-        selected.collect_mesh_quality_counts,
-    )
+    checkmesh_parse_error = _checkmesh_parse_error(case_dir, quality)
     if checkmesh_parse_error:
         gate_reasons.append(f"checkMesh parse failed: {checkmesh_parse_error}")
 
@@ -751,23 +1153,26 @@ def _mesh_variant(
     poly_mesh_available = _poly_mesh_available(case_dir)
     if cluster_runner is not None and not poly_mesh_available:
         gate_reasons.append("constant/polyMesh was not downloaded")
-    layer_statistics_parsed = (
-        faces is not None
-        and quality.get("coverage_wing") is not None
-        and quality.get("avg_layers_wing") is not None
-    )
+    h1_parsed = first_layer_stats is not None
     status = _sweep_status(
         mesh_ran,
         parse_failed,
         cluster_runner is not None,
         gate_reasons,
         poly_mesh_available=poly_mesh_available,
-        layer_statistics_parsed=layer_statistics_parsed,
+        h1_parsed=h1_parsed,
         checkmesh_parse_error=checkmesh_parse_error,
     )
     if run_error:
         gate_reasons.insert(0, run_error)
-    result = _base_row(variant, selected, estimate, status, "; ".join(gate_reasons) or None)
+    result = _base_row(
+        variant,
+        selected,
+        estimate,
+        status,
+        "; ".join(gate_reasons) or None,
+        allow_limited_non_ortho=allow_limited_non_ortho,
+    )
     result.update({
         "remote_case_dir": (
             remote_base_dir
@@ -794,8 +1199,8 @@ def _mesh_variant(
         "faces_by_layer_count_log_section": histogram_section,
         "overall_achieved_thickness_m": achieved_thickness,
         "overall_achieved_thickness_percent": surface.get("overall_thickness_percent"),
-        "max_non_ortho": quality.get("max_non_ortho"),
-        "max_skewness": quality.get("max_skewness"),
+        "max_non_ortho": max_non_ortho,
+        "max_skewness": max_skewness,
         "valid": status == "COMPLETE",
         "reasons": "; ".join(gate_reasons) or None,
         "mesh_wall_time_s": (
@@ -808,13 +1213,16 @@ def _mesh_variant(
         "first_layer_stats_error": first_layer_error,
         "layer_histogram_parse_note": histogram_note,
     })
-    quality_counts_path = case_dir / "log.meshQualityCounts"
-    quality_counts_text = (
-        quality_counts_path.read_text(encoding="utf-8", errors="replace")
-        if quality_counts_path.is_file()
-        else ""
-    )
-    result.update(_parse_mesh_quality_counts(quality_counts_text))
+    if mesh_quality_stats is None:
+        result.update({name: None for name in QUALITY_COUNT_FIELDS})
+    else:
+        result.update({
+            "non_ortho_faces_gt_60": mesh_quality_stats["overall"]["count_gt_60"],
+            "non_ortho_faces_gt_65": mesh_quality_stats["overall"]["count_gt_65"],
+            "non_ortho_faces_gt_70": mesh_quality_stats["overall"]["count_gt_70"],
+            "non_ortho_faces_gt_80": mesh_quality_stats["overall"]["count_gt_80"],
+            "skewness_faces_gt_4": mesh_quality_stats["skewness"]["count_gt_4"],
+        })
     result.update(inferred)
     height_stats, height_error = _first_cell_height_stats(case_dir, selected.expansion_ratio)
     result.update(height_stats)
@@ -846,7 +1254,9 @@ def _preflight_variants(
     print("Variant | Estimated raw | Target | Requested levels | Effective layer/feature config | Decision")
     for name, variant in VARIANTS.items():
         config = build_variant_config(variant)
-        generator = MeshGenerator(str(output_dir / variant.name), geometry, config)
+        generator = _SweepMeshGenerator(
+            str(output_dir / variant.name), geometry, config, variant
+        )
         generator._apply_layer_stack(generator.mesh_config)
         generator._apply_layer_profile(generator.mesh_config)
         generator._limit_layer_stack(generator.mesh_config)
@@ -859,9 +1269,13 @@ def _preflight_variants(
         )
         effective = (
             f"first={config.first_layer_thickness:.3g} m, n={config.n_surface_layers}, "
-            f"ER={config.expansion_ratio:.4g}, featureAngle={config.feature_angle:g}, "
+            f"ER={config.expansion_ratio:.4g}, "
+            f"stack={MeshGenerator._total_layer_thickness(config.first_layer_thickness, config.expansion_ratio, config.n_surface_layers) * 1000:.3f} mm, "
+            f"feature_angle={config.feature_angle:g}, "
+            f"n_grow={config.n_grow}, "
+            f"max_face_thickness_ratio={config.max_face_thickness_ratio:g}, "
+            f"max_thick_to_medial_ratio={config.max_thick_to_medial_ratio:g}, "
             f"feature_included_angle={_effective_feature_included_angle(config):.1f}, "
-            f"nGrow={config.n_grow}"
         )
         if config.surface_level_max > 7:
             print(f"{name}: estimate unreliable above level 7")
@@ -869,6 +1283,14 @@ def _preflight_variants(
             f"{name} | {estimate['final']:,} | {config.max_final_cells:,} | "
             f"{requested_levels} | {effective} | {reason or 'run unchanged'}"
         )
+        if variant.block_mesh_layout == "graded_multiblock":
+            layout = _v13_block_mesh_layout()
+            print(
+                f"{name} expected blockMesh background cells: "
+                f"{layout['background_cell_count']:,} "
+                f"(axis divisions {layout['axis_divisions']}; "
+                f"max adjacent growth {V13_MAX_CELL_GROWTH:g})"
+            )
         prepared[name] = (variant, config, estimate, selected, reason)
     return prepared
 
@@ -881,6 +1303,7 @@ def run_sweep(
     cluster_runner: ClusterRunner | None = None,
     remote_base_dir: str | None = None,
     allow_over_cap: bool = False,
+    allow_limited_non_ortho: bool = False,
 ) -> list[dict[str, Any]]:
     output_dir.mkdir(parents=True, exist_ok=True)
     if cluster_runner is None:
@@ -897,7 +1320,14 @@ def run_sweep(
     for name in variant_names:
         variant, config, estimate, selected, skip_reason = preflight[name]
         if skip_reason:
-            row = _base_row(variant, config, estimate, "SKIPPED", skip_reason)
+            row = _base_row(
+                variant,
+                config,
+                estimate,
+                "SKIPPED",
+                skip_reason,
+                allow_limited_non_ortho=allow_limited_non_ortho,
+            )
         else:
             row = _mesh_variant(
                 variant,
@@ -908,30 +1338,46 @@ def run_sweep(
                 n_cores,
                 cluster_runner,
                 posixpath.join(remote_base_dir, variant.name) if remote_base_dir else None,
+                allow_limited_non_ortho=allow_limited_non_ortho,
             )
+        row["points_md5"] = _points_md5(output_dir / variant.name)
+        print(
+            f"{variant.name} constant/polyMesh/points md5: "
+            f"{row['points_md5'] or 'NA (not available)'}"
+        )
         results.append(row)
         write_summary_csv(output_dir / "summary.csv", results)
         logger.info("%s: %s (%s)", variant.name, row["status"], row.get("reasons") or "no reported issues")
 
     (output_dir / "summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-    _print_summary(results)
+    _print_summary(results, allow_limited_non_ortho=allow_limited_non_ortho)
     return results
 
 
-def _print_summary(rows: list[dict[str, Any]]) -> None:
+def _print_summary(
+    rows: list[dict[str, Any]], allow_limited_non_ortho: bool = False
+) -> None:
     headers = (
-        "Variant", "Status", "feature_angle", "n_grow", "feature_included_angle",
+        "Variant", "Status", "feature_angle", "n_grow",
+        "max_face_thickness_ratio", "max_thick_to_medial_ratio",
+        "feature_included_angle", "points_md5",
         "snappy maxNonOrtho", "Actual/raw", "h1 P50 (um)", "P90", "P99",
         "Faces <=3x target", "Coverage*", "Avg layers*", "Faces", "Mean edge (m)",
         ">60", ">65", ">70", ">80", "Skew >4",
     )
     print(" | ".join(headers))
+    runner_gate = (
+        "80 if at most 100 faces exceed 70, otherwise 70"
+        if allow_limited_non_ortho
+        else "70"
+    )
     print(
-        "Thresholds: checkMesh meshQualityDict maxNonOrtho=90; "
-        "snappy maxNonOrtho is per variant (default 90); runner non-orthogonality gate=70."
+        "Quality metrics: checkMesh -allGeometry -constant; "
+        "snappy maxNonOrtho is per variant (default 90); "
+        f"runner non-orthogonality gate={runner_gate}."
     )
     print("Coverage* and average layers* are informational; mesh quality is gated by checkMesh and h1 limits.")
-    print("-" * 230)
+    print("-" * 300)
     for row in rows:
         coverage = row.get("wing_surface_extrusion_coverage")
         actual_raw = (
@@ -947,7 +1393,10 @@ def _print_summary(rows: list[dict[str, Any]]) -> None:
             str(row["status"]),
             str(row.get("feature_angle", "NA")),
             str(row.get("n_grow", "NA")),
+            str(row.get("max_face_thickness_ratio", "NA")),
+            str(row.get("max_thick_to_medial_ratio", "NA")),
             str(row.get("feature_included_angle", "NA")),
+            str(row.get("points_md5", "NA") or "NA"),
             str(row.get("snappy_max_non_ortho", "NA")),
             actual_raw,
             "NA" if row.get("first_layer_p50_um") is None else f'{row["first_layer_p50_um"]:.2f}',
@@ -993,6 +1442,14 @@ def main() -> None:
         action="store_true",
         help="Run named variants whose raw estimate exceeds their cell target; maxGlobalCells remains active.",
     )
+    parser.add_argument(
+        "--allow-limited-non-ortho",
+        action="store_true",
+        help=(
+            "Allow max non-orthogonality up to 80 degrees when no more than 100 "
+            "faces exceed 70 degrees; the default gate remains 70 degrees."
+        ),
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -1016,7 +1473,7 @@ def main() -> None:
         from multi_fidelity_campaign import DEFAULT_CLUSTER_CONFIG
 
         cluster_values = dict(DEFAULT_CLUSTER_CONFIG)
-        cluster_values["node_list"] = "hpc-core-3"
+        cluster_values["node_list"] = "hpc-core-14"
         password = os.environ.get("OPENFOAM_CLUSTER_PASSWORD")
         if password:
             cluster_values.update({"ssh_key_path": "", "ssh_password": password})
@@ -1049,6 +1506,7 @@ def main() -> None:
         cluster_runner=cluster_runner,
         remote_base_dir=remote_base_dir,
         allow_over_cap=args.allow_over_cap,
+        allow_limited_non_ortho=args.allow_limited_non_ortho,
     )
 
 

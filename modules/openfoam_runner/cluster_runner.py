@@ -80,49 +80,15 @@ minTriangleTwist -1e30;
 EOF
 }
 
-run_quality_check() {
-    label="$1"
-    log="log.meshQuality.$label"
-    checkMesh -allGeometry -constant -meshQuality > "$log" 2>&1
-    checkmesh_rc=$?
-    count=$(sed -nE 's/.*Writing ([0-9]+) faces in error to set meshQualityFaces.*/\\1/p' "$log" | tail -1)
-    if [ -z "$count" ]; then
-        if grep -q 'Mesh OK\\.' "$log"; then
-            count=0
-        else
-            count=NA
-        fi
-    fi
-    echo "${label}_exit_code=$checkmesh_rc" >> log.meshQualityCounts
-    echo "$label=$count" >> log.meshQualityCounts
-}
-
 : > log.meshQualityCounts
 write_quality_dict 90 1e30 1e30
 {
     echo "checkMesh meshQualityDict: system/meshQualityDict"
     cat system/meshQualityDict
 } > log.meshQualityDict
-checkMesh -allGeometry -constant -meshQuality > log.checkMesh 2>&1
+checkMesh -allGeometry -constant > log.checkMesh 2>&1
 checkmesh_rc=$?
 echo "checkMesh_exit_code=$checkmesh_rc" >> log.meshQualityCounts
-
-if checkMesh -help 2>&1 | grep -q -- '-writeFields'; then
-    checkMesh -allGeometry -constant -writeFields '(nonOrthoAngle skewness)' \\
-        > log.checkMeshFields 2>&1
-else
-    echo "This checkMesh build does not support -writeFields; using meshQualityDict threshold face sets." \\
-        > log.checkMeshFields
-fi
-
-for threshold in 60 65 70 80; do
-    write_quality_dict "$threshold" 1e30 1e30
-    run_quality_check "non_ortho_faces_gt_$threshold"
-done
-write_quality_dict 180 4 4
-run_quality_check "skewness_faces_gt_4"
-
-write_quality_dict 90 1e30 1e30
 exit 0
 """
 
@@ -675,10 +641,10 @@ class ClusterRunner:
         elif self.cfg.container_path:
             checkmesh_command = (
                 'srun -n 1 singularity exec {simg} bash -lc \\\n'
-                '    "$OF_CMD && checkMesh 2>&1 | tee log.checkMesh || true"'
+                '    "$OF_CMD && checkMesh -allGeometry -constant 2>&1 | tee log.checkMesh || true"'
             )
         else:
-            checkmesh_command = "checkMesh 2>&1 | tee log.checkMesh || true"
+            checkmesh_command = "checkMesh -allGeometry -constant 2>&1 | tee log.checkMesh || true"
 
         if self.cfg.container_path:
             simg = self.cfg.container_path
@@ -968,7 +934,7 @@ echo "Solver complete for AoA {aoa}."
         # Quality gate: parse_layer_statistics reads log.checkMesh
         self.download_dir(f"{remote_base_dir}/log.checkMesh", os.path.join(local_base_dir, "log.checkMesh"))
         if collect_mesh_quality_counts:
-            for name in ("log.meshQualityCounts", "log.meshQualityDict", "log.checkMeshFields"):
+            for name in ("log.meshQualityCounts", "log.meshQualityDict"):
                 self.download_dir(f"{remote_base_dir}/{name}", os.path.join(local_base_dir, name))
 
         # Check if remote polyMesh exists
