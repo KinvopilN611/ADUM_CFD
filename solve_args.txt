@@ -1,0 +1,19 @@
+﻿
+> scripts\solve_mesh_case.py:590:    parser.add_argument(
+  scripts\solve_mesh_case.py:591:        "mesh_case_dir",
+  scripts\solve_mesh_case.py:592:        type=Path,
+  scripts\solve_mesh_case.py:593:        help="Downloaded OpenFOAM case containing constant/polyMesh.",
+> scripts\solve_mesh_case.py:595:    parser.add_argument(
+  scripts\solve_mesh_case.py:596:        "--case-dir",
+  scripts\solve_mesh_case.py:597:        type=Path,
+  scripts\solve_mesh_case.py:598:        help="Local output directory for the generated solver case.",
+> scripts\solve_mesh_case.py:600:    parser.add_argument(
+  scripts\solve_mesh_case.py:601:        "--node",
+  scripts\solve_mesh_case.py:602:        type=_parse_node_name,
+  scripts\solve_mesh_case.py:603:        help="SLURM compute node to request (default: configured cluster node).",
+> scripts\solve_mesh_case.py:605:    parser.add_argument(
+  scripts\solve_mesh_case.py:606:        "--dry-run",
+  scripts\solve_mesh_case.py:607:        action="store_true",
+  scripts\solve_mesh_case.py:608:        help="Print the planned upload and SLURM workflow without writing or connecting.",
+
+

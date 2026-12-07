@@ -1,0 +1,41 @@
+﻿Local solver case: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\20261115_v13_v14\V14_solve_20261117_233559_446765_f0e86298
+Solver summary
+Metric | Value
+Cells | 4,246,475
+Solve time (s) | 5466.097
+Final residual Ux | 8.20687e-10
+Final residual Uy | 3.11931e-10
+Final residual Uz | 3.79518e-10
+Final residual k | 7.8738e-09
+Final residual omega | 3.63305e-10
+Final residual p | 8.03747e-07
+Cd last | 0.0084150972
+Cd mean (last 100) | 0.0084085084
+Cd min (last 100) | 0.0083927337
+Cd max (last 100) | 0.008428768
+Cd std (last 100) | 9.3818469e-06
+Cd relative change (last 100) | +0.069%
+Cl last | 0.012329676
+Cl mean (last 100) | 0.01230546
+Cl min (last 100) | 0.012292228
+Cl max (last 100) | 0.012330772
+Cl std (last 100) | 7.9744678e-06
+Cl relative change (last 100) | +0.270%
+y+ min | 0.107998
+y+ max | 39.8926
+y+ mean | 1.17583
+y+ median | 0.378642
+Coefficient window: last up to 100 data rows; signed relative change=(last-first)/abs(first).
+wing_surface yPlus distribution (fractions area-weighted)
+Region | Faces | Median | P90 | P99 | <1.5 area | <5 area | <30 area
+overall | 124871 | 0.378642 | 2.70265 | 14.2794 | 86.658% | 94.353% | 99.989%
+x/c 0.0-0.1 | 6658 | 0.801135 | 8.02507 | 16.2523 | 73.128% | 84.859% | 100.000%
+x/c 0.1-0.2 | 18302 | 0.519684 | 0.952356 | 8.43839 | 92.905% | 97.922% | 99.997%
+x/c 0.2-0.3 | 20833 | 0.390765 | 0.496958 | 1.34085 | 99.122% | 99.928% | 100.000%
+x/c 0.3-0.4 | 19575 | 0.358826 | 0.99803 | 8.41647 | 92.231% | 96.785% | 99.985%
+x/c 0.4-0.5 | 18095 | 0.335735 | 2.44472 | 14.1983 | 88.033% | 94.103% | 99.976%
+x/c 0.5-0.6 | 14886 | 0.318016 | 3.32423 | 17.3234 | 85.562% | 93.478% | 99.986%
+x/c 0.6-0.7 | 11585 | 0.30945 | 4.29638 | 20.2142 | 81.848% | 92.391% | 99.988%
+x/c 0.7-0.8 | 8287 | 0.317533 | 5.04771 | 21.0205 | 74.834% | 90.629% | 99.986%
+x/c 0.8-0.9 | 4945 | 1.03917 | 5.9713 | 23.5644 | 59.000% | 85.188% | 99.985%
+x/c 0.9-1.0 | 1705 | 4.14176 | 9.53788 | 25.9992 | 16.569% | 63.340% | 100.000%

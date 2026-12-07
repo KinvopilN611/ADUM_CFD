@@ -1,0 +1,15 @@
+﻿usage: solve_mesh_case.py [-h] [--case-dir CASE_DIR] [--node NODE] [--dry-run]
+                          mesh_case_dir
+
+Generate and solve a production-settings OpenFOAM case from a downloaded mesh.
+
+positional arguments:
+  mesh_case_dir        Downloaded OpenFOAM case containing constant/polyMesh.
+
+options:
+  -h, --help           show this help message and exit
+  --case-dir CASE_DIR  Local output directory for the generated solver case.
+  --node NODE          SLURM compute node to request (default: configured
+                       cluster node).
+  --dry-run            Print the planned upload and SLURM workflow without
+                       writing or connecting.

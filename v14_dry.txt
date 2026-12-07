@@ -1,0 +1,12 @@
+﻿DRY RUN Ś no files written and no cluster connection made.
+Mesh input: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\20261115_v13_v14\V14\constant\polyMesh
+Generated solver case: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\20261115_v13_v14\V14_solve
+Remote case directory: /home/adum/openfoam_test/mesh_case_solves/<generated-run-id>
+SLURM node: hpc-core-15
+Solver settings: foamRun/incompressibleFluid, AoA=0 deg, U=20 m/s, endTime=1000, ranks=16
+Physics: kOmegaSST, rho=1.225 kg/m^3, nu=1.5e-05 m^2/s
+References: area=0.3 m^2, length=0.4 m
+Solver numerics: retain mesh-case fvSchemes/fvSolution; fill defaults when absent.
+SLURM resources: 16 tasks, 6:00:00 wall time
+Submitted workflow: decomposePar -force; foamRun -parallel; reconstructPar -latestTime; foamPostProcess -solver incompressibleFluid -func yPlus -latestTime
+Upload includes constant/polyMesh; the solve wall time and latest yPlus field are captured for local diagnostics.

@@ -1,0 +1,88 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2012                                 |
+|   \\  /    A nd           | Web:      www.OpenFOAM.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      fvSolution;
+}
+
+solvers
+{
+    p
+    {
+        solver                  GAMG;
+        tolerance               1e-7;
+        relTol                  0.1;
+        smoother                GaussSeidel;
+        nPreSweeps              0;
+        nPostSweeps             2;
+        cacheAgglomeration      true;
+        nCellsInCoarsestLevel   20;
+        agglomerator            faceAreaPair;
+        mergeLevels             1;
+    }
+
+    U
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-8;
+        relTol          0.1;
+    }
+
+    k
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-8;
+        relTol          0.1;
+    }
+
+    omega
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-8;
+        relTol          0.1;
+    }
+}
+
+SIMPLE
+{
+    nNonOrthogonalCorrectors 0;
+    consistent              yes;
+    
+    pRefCell 0;
+    pRefValue 0;
+ 
+    residualControl
+    {
+        U       1e-5;
+        p       1e-4;
+        k       1e-5;
+        omega   1e-5;
+    }
+}
+
+relaxationFactors
+{
+    fields
+    {
+        p   0.3;
+    }
+    equations
+    {
+        U       0.7;
+        k       0.7;
+        omega   0.7;
+    }
+}

@@ -1,0 +1,22 @@
+# Core app
+nicegui
+
+# Scientific / geometry
+numpy
+scipy
+trimesh
+pandas
+matplotlib
+plotly
+
+# config / parsing
+PyYAML
+
+# networking / cluster helpers
+requests
+paramiko
+
+# optional but commonly used by this project
+scikit-learn
+pymeshlab
+rtree

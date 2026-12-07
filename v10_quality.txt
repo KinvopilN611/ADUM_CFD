@@ -1,0 +1,96 @@
+﻿Bad mesh quality locations: results\mesh_sweep\20261113_v10_v12\V10
+Internal faces: 15,095,790
+Cells: 4,990,696
+Bad non-orthogonal faces (> 70 deg): 30
+Bad cells (maximum incident-face skewness > 3): 1
+Bad faces within 30 mm chordwise distance of the local TE: 2 / 30 (6.67%)
+TE distance is absolute chordwise x-distance to the local trailing edge; section coordinates are clamped to the wing root/tip outside its span.
+Span fraction is normalized over the STL y extent and is not clamped.
+
+Bad faces histogram: x_c (x/c)
+       Bin low       Bin high        Count
+-------------- -------------- ------------
+    -0.0153876       0.206616           27
+      0.206616        0.42862            0
+       0.42862       0.650624            0
+      0.650624       0.872628            0
+      0.872628        1.09463            2
+       1.09463        1.31664            0
+       1.31664        1.53864            0
+       1.53864        1.76064            0
+       1.76064        1.98265            0
+       1.98265        2.20465            1
+
+Bad faces histogram: distance_to_te_mm (mm)
+       Bin low       Bin high        Count
+-------------- -------------- ------------
+       1.89424        15.2723            2
+       15.2723        28.6504            0
+       28.6504        42.0285            1
+       42.0285        55.4066            0
+       55.4066        68.7847            0
+       68.7847        82.1628            0
+       82.1628        95.5409            0
+       95.5409        108.919           13
+       108.919        122.297            8
+       122.297        135.675            6
+
+Bad faces histogram: span_fraction (unitless)
+       Bin low       Bin high        Count
+-------------- -------------- ------------
+     0.0676968       0.160925            1
+      0.160925       0.254153            0
+      0.254153       0.347381            0
+      0.347381       0.440609            1
+      0.440609       0.533838            0
+      0.533838       0.627066            0
+      0.627066       0.720294            6
+      0.720294       0.813522            0
+      0.813522        0.90675            8
+       0.90675       0.999978           14
+
+Bad cells histogram: x_c (x/c)
+       Bin low       Bin high        Count
+-------------- -------------- ------------
+      0.948715       0.958701            0
+      0.958701       0.968688            0
+      0.968688       0.978674            0
+      0.978674       0.988661            0
+      0.988661       0.998647            0
+      0.998647        1.00863            1
+       1.00863        1.01862            0
+       1.01862        1.02861            0
+       1.02861        1.03859            0
+       1.03859        1.04858            0
+
+Bad cells histogram: distance_to_te_mm (mm)
+       Bin low       Bin high        Count
+-------------- -------------- ------------
+      0.154021       0.155643            0
+      0.155643       0.157264            0
+      0.157264       0.158885            0
+      0.158885       0.160506            0
+      0.160506       0.162128            0
+      0.162128       0.163749            1
+      0.163749        0.16537            0
+       0.16537       0.166992            0
+      0.166992       0.168613            0
+      0.168613       0.170234            0
+
+Bad cells histogram: span_fraction (unitless)
+       Bin low       Bin high        Count
+-------------- -------------- ------------
+      0.766803       0.774875            0
+      0.774875       0.782946            0
+      0.782946       0.791018            0
+      0.791018        0.79909            0
+       0.79909       0.807161            0
+      0.807161       0.815233            1
+      0.815233       0.823304            0
+      0.823304       0.831376            0
+      0.831376       0.839448            0
+      0.839448       0.847519            0
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v10_quality\bad_non_orthogonal_faces.csv
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v10_quality\bad_skewness_cells.csv
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v10_quality\bad_quality_histograms.csv
+Wrote: C:\Users\adum\Documents\MF\Code\results\mesh_sweep\v10_quality\bad_quality_report.txt

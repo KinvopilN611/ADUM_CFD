@@ -1,0 +1,297 @@
+﻿2026-11-17 23:45:49,172 [INFO] multi_fidelity_campaign: ======================================================================
+2026-11-17 23:45:49,172 [INFO] multi_fidelity_campaign: Campaign started.  Full log saved -> C:\Users\adum\Documents\MF\Code\results\logs\campaign_master_20261117_234549.log
+2026-11-17 23:45:49,172 [INFO] multi_fidelity_campaign: [BOOTSTRAP-CHECK] SUCCESS: Running the LATEST version with plot fixes.
+2026-11-17 23:45:49,172 [INFO] multi_fidelity_campaign: ======================================================================
+2026-11-17 23:45:51,503 [INFO] paramiko.transport: Connected (version 2.0, client OpenSSH_8.0)
+2026-11-17 23:45:51,970 [INFO] paramiko.transport: Authentication (publickey) failed.
+2026-11-17 23:45:51,983 [INFO] paramiko.transport: Authentication (password) successful!
+2026-11-17 23:45:52,476 [INFO] modules.openfoam_runner.cluster_runner: SSH to adum@hpc-core.um.si ÔÇö OK
+estimate_mesh_cells: feature-edge refinement is not modelled; the whole surface is counted at surface_level_max and feature_level is ignored, so the estimate can differ from the real count when feature_level > surface_level_max.
+Preflight estimates (all named variants; no meshes started)
+Variant | Estimated raw | Target | Requested levels | Effective layer/feature config | Decision
+2026-11-17 23:45:52,479 [INFO] modules.openfoam_runner.case_generator: Boundary layer stack: y1=1.36006e-05 m, n_layers=18, ER=1.2, final=0.000301744 m, local wall cell=0.00155834 m, ratio=0.1936, total=0.00174246 m
+2026-11-17 23:45:52,480 [INFO] modules.openfoam_runner.case_generator: Layer stack effective: nSurfaceLayers=18 expansionRatio=1.2 total=0.00174246 m tipLimit=none m firstLayer/y+ unchanged
+V15: estimate unreliable above level 7
+V15 | 3,568,990 | 4,000,000 | surface=(5,8), feature=8, root=(4,7) | first=1.36e-05 m, n=18, ER=1.2, stack=1.742 mm, feature_angle=180, n_grow=0, max_face_thickness_ratio=0.7, max_thick_to_medial_ratio=0.5, feature_included_angle=180.0,  | run unchanged
+V15 expected blockMesh background cells: 87,912 (axis divisions (72, 33, 37); max adjacent growth 1.15)
+2026-11-17 23:45:53,043 [INFO] modules.openfoam_runner.case_generator: locationInMesh: (-0.835019 2.109600 0.072100)
+2026-11-17 23:45:53,205 [INFO] modules.openfoam_runner.case_generator: locationInMesh: (-0.835019 2.109600 0.072100)
+2026-11-17 23:45:53,368 [INFO] modules.openfoam_runner.case_generator: locationInMesh: (-0.835019 2.109600 0.072100)
+V15 snappyHexMeshDict vs V13 diff:
+--- V15 snappyHexMeshDict vs V13 before
++++ V15 snappyHexMeshDict vs V13 after
+@@ -90,7 +90,7 @@
+         wing_surface
+         {
+             mode distance;
+-            levels ((0.0657 7) (0.1972 5));
++            levels ((0.0300 7) (0.1972 5));
+         }
+         refinementBox
+         {
+V15 snappyHexMeshDict vs V14 diff:
+(identical)
+V15 blockMeshDict vs V13 diff:
+(identical)
+V15 blockMeshDict vs V14 diff:
+--- V15 blockMeshDict vs V14 before
++++ V15 blockMeshDict vs V14 after
+@@ -1,37 +1,86 @@
+-/*--------------------------------*- C++ -*----------------------------------*\
+-  =========                 |
+-  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+-   \\    /   O peration     | Website:  https://openfoam.org
+-    \\  /    A nd           | Version:  11
+-     \\/     M anipulation  |
+-\*---------------------------------------------------------------------------*/
+-
+ FoamFile
+ {
+-    version     2.0;
+-    format      ascii;
+-    class       dictionary;
+-    location    "system";
+-    object      blockMeshDict;
++    version 2.0;
++    format ascii;
++    class dictionary;
++    location "system";
++    object blockMeshDict;
+ }
+ 
+ convertToMeters 1;
+ 
+ vertices
+ (
+-    (-15.000000 0.000000 -20.000000)
+-    ( 60.000000 0.000000 -20.000000)
+-    ( 60.000000 20.000000 -20.000000)
+-    (-15.000000 20.000000 -20.000000)
+-    (-15.000000 0.000000 20.000000)
+-    ( 60.000000 0.000000 20.000000)
+-    ( 60.000000 20.000000 20.000000)
+-    (-15.000000 20.000000 20.000000)
++    (-15 0 -20)
++    (-2.38031914893617 0 -20)
++    (12.3803191489362 0 -20)
++    (60 0 -20)
++    (-15 8.4 -20)
++    (-2.38031914893617 8.4 -20)
++    (12.3803191489362 8.4 -20)
++    (60 8.4 -20)
++    (-15 20 -20)
++    (-2.38031914893617 20 -20)
++    (12.3803191489362 20 -20)
++    (60 20 -20)
++    (-15 0 -1.4)
++    (-2.38031914893617 0 -1.4)
++    (12.3803191489362 0 -1.4)
++    (60 0 -1.4)
++    (-15 8.4 -1.4)
++    (-2.38031914893617 8.4 -1.4)
++    (12.3803191489362 8.4 -1.4)
++    (60 8.4 -1.4)
++    (-15 20 -1.4)
++    (-2.38031914893617 20 -1.4)
++    (12.3803191489362 20 -1.4)
++    (60 20 -1.4)
++    (-15 0 1.4)
++    (-2.38031914893617 0 1.4)
++    (12.3803191489362 0 1.4)
++    (60 0 1.4)
++    (-15 8.4 1.4)
++    (-2.38031914893617 8.4 1.4)
++    (12.3803191489362 8.4 1.4)
++    (60 8.4 1.4)
++    (-15 20 1.4)
++    (-2.38031914893617 20 1.4)
++    (12.3803191489362 20 1.4)
++    (60 20 1.4)
++    (-15 0 20)
++    (-2.38031914893617 0 20)
++    (12.3803191489362 0 20)
++    (60 0 20)
++    (-15 8.4 20)
++    (-2.38031914893617 8.4 20)
++    (12.3803191489362 8.4 20)
++    (60 8.4 20)
++    (-15 20 20)
++    (-2.38031914893617 20 20)
++    (12.3803191489362 20 20)
++    (60 20 20)
+ );
+ 
+ blocks
+ (
+-    hex (0 1 2 3 4 5 6 7) (188 50 100) simpleGrading (1 1 1)
++    hex (0 1 5 4 12 13 17 16) (13 21 15) simpleGrading (0.212209460916 1 0.146238236015)
++    hex (12 13 17 16 24 25 29 28) (13 21 7) simpleGrading (0.212209460916 1 1)
++    hex (24 25 29 28 36 37 41 40) (13 21 15) simpleGrading (0.212209460916 1 6.8381568819)
++    hex (4 5 9 8 16 17 21 20) (13 12 15) simpleGrading (0.212209460916 4.65197652093 0.146238236015)
++    hex (16 17 21 20 28 29 33 32) (13 12 7) simpleGrading (0.212209460916 4.65197652093 1)
++    hex (28 29 33 32 40 41 45 44) (13 12 15) simpleGrading (0.212209460916 4.65197652093 6.8381568819)
++    hex (1 2 6 5 13 14 18 17) (37 21 15) simpleGrading (1 1 0.146238236015)
++    hex (13 14 18 17 25 26 30 29) (37 21 7) simpleGrading (1 1 1)
++    hex (25 26 30 29 37 38 42 41) (37 21 15) simpleGrading (1 1 6.8381568819)
++    hex (5 6 10 9 17 18 22 21) (37 12 15) simpleGrading (1 4.65197652093 0.146238236015)
++    hex (17 18 22 21 29 30 34 33) (37 12 7) simpleGrading (1 4.65197652093 1)
++    hex (29 30 34 33 41 42 46 45) (37 12 15) simpleGrading (1 4.65197652093 6.8381568819)
++    hex (2 3 7 6 14 15 19 18) (22 21 15) simpleGrading (15.4751317868 1 0.146238236015)
++    hex (14 15 19 18 26 27 31 30) (22 21 7) simpleGrading (15.4751317868 1 1)
++    hex (26 27 31 30 38 39 43 42) (22 21 15) simpleGrading (15.4751317868 1 6.8381568819)
++    hex (6 7 11 10 18 19 23 22) (22 12 15) simpleGrading (15.4751317868 4.65197652093 0.146238236015)
++    hex (18 19 23 22 30 31 35 34) (22 12 7) simpleGrading (15.4751317868 4.65197652093 1)
++    hex (30 31 35 34 42 43 47 46) (22 12 15) simpleGrading (15.4751317868 4.65197652093 6.8381568819)
+ );
+ 
+ edges ();
+@@ -41,28 +90,73 @@
+     inlet
+     {
+         type patch;
+-        faces ((0 4 7 3));
++        faces
++        (
++            (0 12 16 4)
++            (12 24 28 16)
++            (24 36 40 28)
++            (4 16 20 8)
++            (16 28 32 20)
++            (28 40 44 32)
++        );
+     }
+     outlet
+     {
+         type patch;
+-        faces ((1 2 6 5));
++        faces
++        (
++            (3 7 19 15)
++            (15 19 31 27)
++            (27 31 43 39)
++            (7 11 23 19)
++            (19 23 35 31)
++            (31 35 47 43)
++        );
+     }
+     symmetry
+     {
+         type symmetry;
+-        faces ((0 1 5 4));
++        faces
++        (
++            (0 1 13 12)
++            (12 13 25 24)
++            (24 25 37 36)
++            (1 2 14 13)
++            (13 14 26 25)
++            (25 26 38 37)
++            (2 3 15 14)
++            (14 15 27 26)
++            (26 27 39 38)
++        );
+     }
+     farfield
+     {
+         type patch;
+-        faces 
++        faces
+         (
+-            (3 7 6 2)
+-            (4 5 6 7)
+-            (0 1 2 3)
++            (0 1 5 4)
++            (36 37 41 40)
++            (8 20 21 9)
++            (4 5 9 8)
++            (20 32 33 21)
++            (32 44 45 33)
++            (40 41 45 44)
++            (1 2 6 5)
++            (37 38 42 41)
++            (9 21 22 10)
++            (5 6 10 9)
++            (21 33 34 22)
++            (33 45 46 34)
++            (41 42 46 45)
++            (2 3 7 6)
++            (38 39 43 42)
++            (10 22 23 11)
++            (6 7 11 10)
++            (22 34 35 23)
++            (34 46 47 35)
++            (42 43 47 46)
+         );
+     }
+-);
++ );
+ 
+ mergePatchPairs ();
+V15 exact cluster command: "C:\Users\adum\Documents\MF\Code\.venv\Scripts\python.exe" "C:\Users\adum\Documents\MF\Code\scripts\mesh_layer_sweep.py" --cluster --variants V15 --cores 8 --geometry-dir "C:\Users\adum\Documents\MF\Code\results\mesh_sweep\20261112_v7_v9\V7"
+2026-11-17 23:45:53,372 [INFO] modules.openfoam_runner.case_generator: Boundary layer stack: y1=1.36006e-05 m, n_layers=18, ER=1.2, final=0.000301744 m, local wall cell=0.00155834 m, ratio=0.1936, total=0.00174246 m
+2026-11-17 23:45:53,372 [INFO] modules.openfoam_runner.case_generator: Layer stack effective: nSurfaceLayers=18 expansionRatio=1.2 total=0.00174246 m tipLimit=none m firstLayer/y+ unchanged
+2026-11-17 23:45:53,473 [WARNING] modules.openfoam_runner.case_generator: snappyHexMesh safety limits: maxGlobalCells=maxLocalCells=5,000,000 (max of 1.25 x estimated castellated cells 2,533,553 and the final-cell cap; hitting this guard stops refinement early and may degrade mesh quality; it is not the final-cell cap)
+2026-11-17 23:45:53,474 [INFO] modules.openfoam_runner.case_generator: Effective MeshConfig: {'background_cell_size': 0.4, 'background_x': 188, 'background_y': 50, 'background_z': 100, 'block_grading': (1.0, 1.0, 1.0), 'surface_level_min': 5, 'surface_level_max': 8, 'near_shell_level': 7, 'feature_level': 8, 'wing_root_level_min': 4, 'wing_root_level_max': 7, 'refinement_box_level': 2, 'wake_level': 3, 'resolve_feature_angle': 30.0, 'n_smooth_patch': 5, 'snap_tolerance': 2.0, 'n_solve_iter': 100, 'n_feature_snap_iter': 15, 'implicit_feature_snap': True, 'max_near_wall_ratio': 100.0, 'max_near_wall_ratio_cap': 150.0, 'max_local_cells': 5000000, 'max_global_cells': 5000000, 'n_cells_between_levels': 4, 'max_final_cells': 4000000, 'cell_cap_tolerance': 1000000, 'castellated_target_fraction': 0.78, 'max_mesh_attempts': 1, 'allow_remesh_on_cap_exceeded': True, 'hard_max_final_cells': None, 'estimate_correction_factor': 1.17, 'estimate_history_window': 5, 'estimate_history_path': None, 'estimated_avg_layer_fraction': 0.75, 'add_layers': True, 'auto_layer_stack': False, 'layer_target_fraction': 0.5, 'layer_expansion_bounds': (1.1, 1.25), 'max_surface_layers': 40, 'n_surface_layers': 18, 'expansion_ratio': 1.2, 'first_layer_thickness': 1.36006e-05, 'final_layer_thickness': 0.00030174442218333967, 'min_thickness': 1.36006e-06, 'relative_sizes': False, 'feature_angle': 180.0, 'feature_included_angle': None, 'snappy_overwrite': True, 'slip_feature_angle': 30.0, 'n_grow': 0, 'n_buffer_cells_no_extrude': 0, 'n_relax_iter': 100, 'n_layer_iter': 150, 'n_relaxed_iter': 5, 'n_relaxed_iter_layers': 20, 'n_smooth_surface_normals': 20, 'n_smooth_normals': 3, 'n_smooth_thickness': 20, 'max_face_thickness_ratio': 0.7, 'max_thick_to_medial_ratio': 0.5, 'min_tet_quality': -1e+30, 'min_determinant': 1e-06, 'shell_distance_scale': 1.0, 'min_medial_axis_angle': 90.0, 'tip_thickness_limit_fraction': 0.5, 'max_total_layer_thickness': None, 'max_mesh_retries': 2, 'wing_surface_min_coverage': 0.95, 'wing_surface_accept_coverage': 0.8, 'wing_surface_min_avg_layer_fraction': 0.75, 'wing_root_min_coverage': 0.8, 'wing_root_min_avg_layer_fraction': 0.5, 'first_layer_p90_max_factor': 3.0, 'first_layer_p99_max_factor': 10.0, 'inflation_history_path': None, 'inflation_history_window': 20, 'layer_inflation_default': 3.0, 'rung_max_face_thickness_ratio': (0.5, 0.7, 0.9), 'rung_feature_angle': (150.0, 180.0, 180.0), 'rung_max_thick_to_medial_ratio': (0.3, 0.4, 0.5), 'rung_n_relax_iter': (50, 60, 70), 'rung_n_layer_iter': (50, 80, 100), 'rung_min_thickness_factor': (1.0, 0.5, 0.25), 'allow_layer_count_reduction': False, 'layer_profile': 'fixed_first_layer', 'expansion_ratio_cap': 1.3, 'min_layers_required': 10, 'min_face_fraction_with_min_layers': 0.9, 'write_layer_fields': True, 'accept_best_mesh_on_exhaustion': True, 'max_probe_iters': 4, 'max_non_ortho': 90, 'max_boundary_skewness': 20, 'collect_mesh_quality_counts': True, 'download_mesh_on_accept': False, 'location_in_mesh': '(-1.0 0.5 0.0)'}
+2026-11-17 23:45:53,622 [INFO] modules.openfoam_runner.stl_geometry: STL bbox [wing_surface.stl]: (-0.0460238 0 -0.0130329) -> (0.216974 0.95535 0.0558486)
+2026-11-17 23:45:53,745 [INFO] modules.openfoam_runner.stl_geometry: STL bbox [wing_root.stl]: (0 0 -0.0130329) -> (0.216974 0 0.0130329)
+2026-11-17 23:45:53,898 [INFO] modules.openfoam_runner.case_generator: locationInMesh: (-0.835019 2.109600 0.072100)
+2026-11-17 23:45:54,385 [INFO] paramiko.transport.sftp: [chan 2] Opened sftp connection (server version 3)
+2026-11-17 23:45:54,385 [INFO] modules.openfoam_runner.cluster_runner: Uploading results\mesh_sweep\20261118_v15\V15 Ôćĺ adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15
+2026-11-17 23:45:54,734 [INFO] paramiko.transport.sftp: [chan 2] sftp session closed.
+2026-11-17 23:45:54,734 [INFO] modules.openfoam_runner.cluster_runner: Upload complete: 3.24 MB in 0.83 s (3.91 MB/s)
+2026-11-17 23:45:55,180 [INFO] modules.openfoam_runner.cluster_runner: Submitted SLURM job 80522 (mesh.slurm in /home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15)
+2026-11-17 23:45:55,180 [INFO] modules.openfoam_runner.cluster_runner: Waiting for SLURM job 80522 (mesh)...
+2026-11-17 23:51:00,264 [INFO] modules.openfoam_runner.cluster_runner:   [mesh] Job 80522: PENDING  (elapsed 5 min)
+2026-11-17 23:56:04,625 [INFO] modules.openfoam_runner.cluster_runner:   [mesh] Job 80522: PENDING  (elapsed 10 min)
+2026-11-18 00:01:09,613 [INFO] modules.openfoam_runner.cluster_runner:   [mesh] Job 80522: PENDING  (elapsed 15 min)
+2026-11-18 00:06:14,232 [INFO] modules.openfoam_runner.cluster_runner:   [mesh] Job 80522: RUNNING  (elapsed 20 min)
+2026-11-18 00:10:49,106 [INFO] modules.openfoam_runner.cluster_runner: Job 80522 (mesh) COMPLETED after 24.9 min
+2026-11-18 00:10:49,549 [INFO] paramiko.transport.sftp: [chan 55] Opened sftp connection (server version 3)
+2026-11-18 00:10:49,549 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/mesh_summary.json Ôćĺ results\mesh_sweep\20261118_v15\V15\mesh_summary.json
+2026-11-18 00:10:49,559 [INFO] paramiko.transport.sftp: [chan 55] sftp session closed.
+2026-11-18 00:10:49,560 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.00 MB in 0.45 s (0.00 MB/s)
+2026-11-18 00:10:50,038 [INFO] paramiko.transport.sftp: [chan 56] Opened sftp connection (server version 3)
+2026-11-18 00:10:50,038 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log_mesh.out Ôćĺ results\mesh_sweep\20261118_v15\V15\log_mesh.out
+2026-11-18 00:10:50,108 [INFO] paramiko.transport.sftp: [chan 56] sftp session closed.
+2026-11-18 00:10:50,108 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.20 MB in 0.55 s (0.37 MB/s)
+2026-11-18 00:10:50,547 [INFO] paramiko.transport.sftp: [chan 57] Opened sftp connection (server version 3)
+2026-11-18 00:10:50,547 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log_mesh.err Ôćĺ results\mesh_sweep\20261118_v15\V15\log_mesh.err
+2026-11-18 00:10:50,554 [INFO] paramiko.transport.sftp: [chan 57] sftp session closed.
+2026-11-18 00:10:50,555 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.00 MB in 0.45 s (0.00 MB/s)
+2026-11-18 00:10:51,032 [INFO] paramiko.transport.sftp: [chan 58] Opened sftp connection (server version 3)
+2026-11-18 00:10:51,032 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log.snappyHexMesh Ôćĺ results\mesh_sweep\20261118_v15\V15\log.snappyHexMesh
+2026-11-18 00:10:51,061 [INFO] paramiko.transport.sftp: [chan 58] sftp session closed.
+2026-11-18 00:10:51,061 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.18 MB in 0.51 s (0.37 MB/s)
+2026-11-18 00:10:51,526 [INFO] paramiko.transport.sftp: [chan 59] Opened sftp connection (server version 3)
+2026-11-18 00:10:51,526 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log.blockMesh Ôćĺ results\mesh_sweep\20261118_v15\V15\log.blockMesh
+2026-11-18 00:10:51,534 [INFO] paramiko.transport.sftp: [chan 59] sftp session closed.
+2026-11-18 00:10:51,534 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.00 MB in 0.47 s (0.01 MB/s)
+2026-11-18 00:10:51,931 [INFO] paramiko.transport.sftp: [chan 60] Opened sftp connection (server version 3)
+2026-11-18 00:10:51,931 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log.checkMesh Ôćĺ results\mesh_sweep\20261118_v15\V15\log.checkMesh
+2026-11-18 00:10:51,939 [INFO] paramiko.transport.sftp: [chan 60] sftp session closed.
+2026-11-18 00:10:51,939 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.00 MB in 0.40 s (0.01 MB/s)
+2026-11-18 00:10:52,406 [INFO] paramiko.transport.sftp: [chan 61] Opened sftp connection (server version 3)
+2026-11-18 00:10:52,406 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log.meshQualityCounts Ôćĺ results\mesh_sweep\20261118_v15\V15\log.meshQualityCounts
+2026-11-18 00:10:52,415 [INFO] paramiko.transport.sftp: [chan 61] sftp session closed.
+2026-11-18 00:10:52,416 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.00 MB in 0.48 s (0.00 MB/s)
+2026-11-18 00:10:52,899 [INFO] paramiko.transport.sftp: [chan 62] Opened sftp connection (server version 3)
+2026-11-18 00:10:52,900 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/log.meshQualityDict Ôćĺ results\mesh_sweep\20261118_v15\V15\log.meshQualityDict
+2026-11-18 00:10:52,908 [INFO] paramiko.transport.sftp: [chan 62] sftp session closed.
+2026-11-18 00:10:52,909 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 0.00 MB in 0.49 s (0.00 MB/s)
+2026-11-18 00:10:53,890 [INFO] paramiko.transport.sftp: [chan 64] Opened sftp connection (server version 3)
+2026-11-18 00:10:53,890 [INFO] modules.openfoam_runner.cluster_runner: Downloading adum@hpc-core.um.si:/home/adum/openfoam_test/mesh_sweep/20261117_234552_477161_3ca2509c/V15/constant/polyMesh Ôćĺ results\mesh_sweep\20261118_v15\V15\constant\polyMesh
+2026-11-18 00:12:54,004 [INFO] paramiko.transport.sftp: [chan 64] sftp session closed.
+2026-11-18 00:12:54,005 [INFO] modules.openfoam_runner.cluster_runner: Download complete: 666.84 MB in 120.62 s (5.53 MB/s)
+2026-11-18 00:12:54,103 [INFO] modules.openfoam_runner.runner: Layer gate wing_surface: coverage=99.1% (min 95.0%) [PASS]; faces with >=10 layers=86.3% (min 90.0%) [FAIL]; avg_layers=15.6/18 (logged only, not gating)
+2026-11-18 00:12:54,103 [WARNING] modules.openfoam_runner.runner: Only 86.3% of wing_surface faces have >=10 layers (< 90.0%); accepting mesh as degraded
+2026-11-18 00:12:54,103 [INFO] modules.openfoam_runner.runner: snappyHexMesh layer table: ['wing_surface 124875   15.6     0.00169   96.9'] | last extrusion: Extruding 123760 out of 124875 faces (99.1071%). Removed extrusion at 0 faces. | histogram: {'0': 1115, '1': 1599, '2': 1653, '3': 1679, '4': 1732, '5': 1780, '6': 1844, '7': 1874, '8': 1918, '9': 1892, '10': 1902, '11': 1923, '12': 1955, '13': 1979, '14': 2009, '15': 2036, '16': 2049, '17': 2016, '18': 91920}
+2026-11-18 00:12:54,104 [INFO] modules.openfoam_runner.runner: Layer patch wing_surface: coverage=99.1% (min=95.0% [PASS]) avg_layers=15.6/18 (min=0 [PASS]) thickness=0.00169 m
+2026-11-18 00:12:54,116 [WARNING] modules.openfoam_runner.runner: Layer defect diagnostics: medial axis proximity (try increasing max_thick_to_medial_ratio); displacement truncation / face thickness ratio (try increasing max_face_thickness_ratio)
+V15 constant/polyMesh/points md5: 2b308c322de5d0e064c9699c87f8509e
+2026-11-18 00:21:19,732 [INFO] mesh_layer_sweep: V15: GATE_FAILED (cluster mesh failed: checkMesh failed for the deterministic mesh.; checkMesh pass value failed; max non-orthogonality value 78.179 exceeds limit 70; first-layer h1 P90 120.184 um exceeds limit 40.802 um; first-layer h1 P99 490.953 um exceeds limit 136.006 um)
+Variant | Status | feature_angle | n_grow | max_face_thickness_ratio | max_thick_to_medial_ratio | feature_included_angle | points_md5 | snappy maxNonOrtho | Actual/raw | h1 P50 (um) | P90 | P99 | Faces <=3x target | Coverage* | Avg layers* | Faces | Mean edge (m) | >60 | >65 | >70 | >80 | Skew >4
+Quality metrics: checkMesh -allGeometry -constant; snappy maxNonOrtho is per variant (default 90); runner non-orthogonality gate=70.
+Coverage* and average layers* are informational; mesh quality is gated by checkMesh and h1 limits.
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+V15 | GATE_FAILED | 180.0 | 0 | 0.7 | 0.5 | 180.0 | 2b308c322de5d0e064c9699c87f8509e | 90 | 3,386,147/3,568,990 (0.95x) | 13.62 | 120.18 | 490.95 | 83.0% | 99.1% | 15.60 | 124875 | 0.00156649 | 188 | 53 | 19 | 0 | 0
+  cluster mesh failed: checkMesh failed for the deterministic mesh.; checkMesh pass value failed; max non-orthogonality value 78.179 exceeds limit 70; first-layer h1 P90 120.184 um exceeds limit 40.802 um; first-layer h1 P99 490.953 um exceeds limit 136.006 um
