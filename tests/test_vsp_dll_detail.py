@@ -2,7 +2,7 @@ import sys
 import os
 import ctypes
 
-vsp_root = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64"
+vsp_root = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64"
 pyd_path = os.path.join(vsp_root, "python", "openvsp", "openvsp", "_vsp.pyd")
 
 print(f"Checking for _vsp.pyd at: {pyd_path}")

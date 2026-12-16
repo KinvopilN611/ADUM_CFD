@@ -2,11 +2,11 @@ import sys
 import os
 
 try:
-    vsp_root = r'C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64'
+    vsp_root = r'C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64'
     if hasattr(os, 'add_dll_directory'):
         os.add_dll_directory(vsp_root)
     os.environ['PATH'] = vsp_root + os.pathsep + os.environ['PATH']
-    python_base = r'C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64\python'
+    python_base = r'C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\python'
     package_dirs = [
         os.path.join(python_base, 'openvsp'),
         os.path.join(python_base, 'openvsp_config'),

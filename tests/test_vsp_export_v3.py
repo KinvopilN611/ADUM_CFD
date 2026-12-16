@@ -3,7 +3,7 @@ import os
 import inspect
 
 # Add DLL directory for Win64
-root_path = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64"
+root_path = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64"
 if hasattr(os, "add_dll_directory"):
     os.add_dll_directory(root_path)
     # Also add the python subdirectory just in case

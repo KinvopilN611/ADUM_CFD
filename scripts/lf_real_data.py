@@ -42,6 +42,7 @@ from multi_fidelity_campaign import (  # noqa: E402
     get_conservative_bounds,
     is_relaxed_naca9_design,
 )
+from binary_paths import BinaryResolutionError, resolve_avl_path, resolve_xfoil_path
 
 logging.getLogger().setLevel(logging.WARNING)
 
@@ -75,18 +76,21 @@ def parse_args() -> argparse.Namespace:
 
 
 def make_evaluator(out_dir: Path) -> LowFidelityEvaluator:
-    missing = [str(path) for path in (AVL_PATH, XFOIL_PATH) if not path.is_file()]
-    if missing:
-        raise RuntimeError(
-            "Real LF cannot run locally because executable(s) are missing: " + ", ".join(missing)
-        )
+    try:
+        avl_path = resolve_avl_path(str(AVL_PATH))
+    except BinaryResolutionError as exc:
+        raise RuntimeError(f"Real LF cannot run locally: {exc}") from exc
+    try:
+        xfoil_path = resolve_xfoil_path(str(XFOIL_PATH))
+    except BinaryResolutionError as exc:
+        raise RuntimeError(f"Real LF cannot run locally: {exc}") from exc
     runner = AVLRunner(
-        avl_path=str(AVL_PATH),
+        avl_path=avl_path,
         work_dir=str(out_dir / "avl_temp"),
         keep_files=False,
     )
     config = XFoilConfig(
-        binary_path=str(XFOIL_PATH),
+        binary_path=xfoil_path,
         reynolds=500_000.0,
         aoa_start=-2.0,
         aoa_stop=20.0,

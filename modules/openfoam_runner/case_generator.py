@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .stl_geometry import orient_stl_to_positive_y, stl_overlaps_half_model, read_stl_triangles, triangle_bbox
 from .parse_mesh_summary import parse_mesh_summary
+from .compute_profiles import ComputeProfile
 
 log = logging.getLogger(__name__)
 
@@ -1714,8 +1715,8 @@ source /opt/OpenFOAM/OpenFOAM-11/etc/bashrc || \\
 set -e
 set -o pipefail
 
-# FIXED: remove old polyMesh and processors to prevent snappyHexMesh from reading old cellLevel
-rm -rf constant/polyMesh processor*
+# Remove stale master mesh before generating; processor meshes remain until validation passes.
+rm -rf constant/polyMesh
 rm -f log.snappyHexMesh log.checkMesh log.surfaceFeatures log.blockMesh log.decomposePar log.reconstructParMesh
 
 surfaceFeatures | tee log.surfaceFeatures          # serial, fast
@@ -1728,8 +1729,56 @@ decomposePar -copyZero | tee log.decomposePar
 mpirun -np {n_cores} snappyHexMesh -overwrite -parallel | tee log.snappyHexMesh
 
 # FIXED: reconstruct only constant/polyMesh so CaseGenerator._clone_mesh() can copy it
-reconstructParMesh -constant | tee log.reconstructParMesh
-checkMesh 2>&1 | tee log.checkMesh || true
+reconstructPar -constant 2>&1 | tee log.reconstructParMesh
+
+# checkMesh must run only after the reconstructed mesh exists
+checkMesh 2>&1 | tee log.checkMesh
+
+# Post-mesh validation: never discard processor meshes until all required invariants pass.
+BOUNDARY="constant/polyMesh/boundary"
+wing_n_faces=$(awk '
+    /^[[:space:]]*wing_surface[[:space:]]*$/ {{ in_wing=1; next }}
+    in_wing && /^[[:space:]]*nFaces[[:space:]]+/ {{ print $2; exit }}
+    in_wing && /^[[:space:]]*\}}[[:space:]]*$/ {{ exit }}
+' "$BOUNDARY" 2>/dev/null | tr -d ';')
+wing_n_faces=${{wing_n_faces:-missing}}
+if [ "$wing_n_faces" = "missing" ]; then
+    echo "ERROR: post-mesh validation failed: constant/polyMesh/boundary has no wing_surface patch (wing_surface nFaces=missing)"
+    exit 1
+fi
+if [ "$wing_n_faces" -eq 0 ] 2>/dev/null; then
+    echo "ERROR: post-mesh validation failed: constant/polyMesh/boundary wing_surface patch has nFaces=0 (wing_surface nFaces=0)"
+    exit 1
+fi
+
+LAYER_CELLS=$(grep -Eio 'Layer mesh[[:space:]]*:[[:space:]]*cells:[0-9]+' log.snappyHexMesh 2>/dev/null | tail -n1 | grep -Eo '[0-9]+$' || true)
+CHECK_CELLS=$(awk '
+BEGIN {{ in_stats=0; count=0 }}
+/^[[:space:]]*Mesh stats[[:space:]]*$/ {{ in_stats=1; next }}
+in_stats && /^[^[:space:]]/ {{ in_stats=0 }}
+in_stats && /^[[:space:]]*cells:[[:space:]]*[0-9]+[[:space:]]*$/ {{ matching[count]= $0; count++; cells=$0; sub(/^.*cells:[[:space:]]*/, "", cells); gsub(/[[:space:]]/, "", cells) }}
+END {{
+    if (count != 1) {{
+        print "ERROR: post-mesh validation parse error: checkMesh Mesh stats must contain exactly one line matching ^[[:space:]]*cells:[[:space:]]*[0-9]+[[:space:]]*$" > "/dev/stderr"
+        if (count == 0) print "matching lines: <none>" > "/dev/stderr"
+        else {{ print "matching lines:" > "/dev/stderr"; for (i=0; i<count; i++) print matching[i] > "/dev/stderr" }}
+        exit 2
+    }}
+    print cells
+}}
+' log.checkMesh)
+BLOCK_CELLS=$(grep -Eio '(nCells|cells|Overall number of cells|Number of cells)[[:space:]]*[:=][[:space:]]*[0-9]+|Overall number of cells[^0-9]*[0-9]+|Number of cells[^0-9]*[0-9]+' log.blockMesh 2>/dev/null | tail -n1 | grep -Eo '[0-9]+$' || true)
+LAYER_CELLS=${{LAYER_CELLS:-0}}
+BLOCK_CELLS=${{BLOCK_CELLS:-0}}
+
+if [ "$LAYER_CELLS" -gt 0 ] && [ "$CHECK_CELLS" -ne "$LAYER_CELLS" ]; then
+    echo "ERROR: post-mesh validation failed: checkMesh cell count=$CHECK_CELLS does not equal Layer mesh : cells=$LAYER_CELLS (checkMesh cells=$CHECK_CELLS, Layer mesh cells=$LAYER_CELLS, blockMesh cells=$BLOCK_CELLS)"
+    exit 1
+fi
+if [ "$BLOCK_CELLS" -gt 0 ] && [ "$CHECK_CELLS" -eq "$BLOCK_CELLS" ]; then
+    echo "ERROR: post-mesh validation failed: checkMesh cell count=$CHECK_CELLS equals blockMesh cell count=$BLOCK_CELLS; snappy/wing surface mesh was lost (checkMesh cells=$CHECK_CELLS, Layer mesh cells=$LAYER_CELLS, blockMesh cells=$BLOCK_CELLS)"
+    exit 1
+fi
 
 # Verify layer inflation
 if grep -q "Overall layer coverage" log.snappyHexMesh; then
@@ -2946,7 +2995,19 @@ subsetFeatures
         self.base_dir = base_dir
         self.case_dir = case_dir
 
-    def generate_case(self, aoa=0.0, velocity_mag=10.0, rho=1.225, nu=1.5e-05, mesh_settings=None, solver_settings=None, ref_area=0.3889, ref_length=0.4, n_cores=32):
+    def generate_case(
+        self,
+        aoa=0.0,
+        velocity_mag=10.0,
+        rho=1.225,
+        nu=1.5e-05,
+        mesh_settings=None,
+        solver_settings=None,
+        ref_area=0.3889,
+        ref_length=0.4,
+        n_cores=32,
+        compute_profile: ComputeProfile | None = None,
+    ):
         """
         Creates the case directory by cloning the base mesh and writing solver files.
         """
@@ -2957,7 +3018,11 @@ subsetFeatures
         self.ref_length = ref_length
         self.rho = rho
         self.nu = nu
-        self.solver_settings = solver_settings or {'end_time': 1000}
+        self.compute_profile = compute_profile
+        if compute_profile is not None and compute_profile.is_local:
+            self.solver_settings = {'end_time': int(compute_profile.hard_iteration_cap)}
+        else:
+            self.solver_settings = solver_settings or {'end_time': 1000}
         
         self._create_directory_structure()
         self._clone_mesh()
@@ -2994,7 +3059,7 @@ subsetFeatures
                 log.info("Base polyMesh not present locally; cluster solver will copy it from base_mesh.")
                 src_tri = os.path.join(self.base_dir, "constant", "triSurface")
                 dst_tri = os.path.join(self.case_dir, "constant", "triSurface")
-                if os.path.exists(src_tri):
+                if os.path.isdir(src_tri):
                     if os.path.exists(dst_tri):
                         shutil.rmtree(dst_tri)
                     shutil.copytree(src_tri, dst_tri)
@@ -3010,9 +3075,10 @@ subsetFeatures
         # Copy triSurface (required for some functionObjects or tools)
         src_tri = os.path.join(self.base_dir, "constant", "triSurface")
         dst_tri = os.path.join(self.case_dir, "constant", "triSurface")
-        if os.path.exists(dst_tri):
-            shutil.rmtree(dst_tri)
-        shutil.copytree(src_tri, dst_tri)
+        if os.path.isdir(src_tri):
+            if os.path.exists(dst_tri):
+                shutil.rmtree(dst_tri)
+            shutil.copytree(src_tri, dst_tri)
 
         # Copy essential system files
         sys_files = [
@@ -3035,9 +3101,22 @@ subsetFeatures
         
         self._write_file("0/U", u_content)
         self._write_file("0/p", self.P_TEMPLATE)
-        self._write_file("0/k", self.K_TEMPLATE)
-        self._write_file("0/omega", self.OMEGA_TEMPLATE)
-        self._write_file("0/nut", self.NUT_TEMPLATE)
+        k_content = self.K_TEMPLATE
+        omega_content = self.OMEGA_TEMPLATE
+        nut_content = self.NUT_TEMPLATE
+        if self.compute_profile is not None and self.compute_profile.is_local:
+            k_content = k_content.replace("kLowReWallFunction", self.compute_profile.wall_function_k)
+            omega_content = omega_content.replace(
+                "omegaWallFunction",
+                self.compute_profile.wall_function_omega,
+            )
+            nut_content = nut_content.replace(
+                "nutLowReWallFunction",
+                self.compute_profile.wall_function_nut,
+            )
+        self._write_file("0/k", k_content)
+        self._write_file("0/omega", omega_content)
+        self._write_file("0/nut", nut_content)
 
     def _write_constant_folder(self):
         self._write_file("constant/momentumTransport", self.MOMENTUM_TRANSPORT_TEMPLATE)
@@ -3059,6 +3138,23 @@ subsetFeatures
             drag_dir=drag_dir,
             rho=self.rho
         )
+        if self.compute_profile is not None and self.compute_profile.is_local:
+            yplus_block = """    yPlus
+    {
+        type            yPlus;
+        libs            ("libfieldFunctionObjects.so");
+        executeControl  timeStep;
+        executeInterval 1;
+        writeControl    timeStep;
+        writeInterval   1;
+        log             true;
+    }
+"""
+            control_content = control_content.replace(
+                "    }\n}\n// ************************************************************************* //",
+                "    }\n" + yplus_block + "}\n// ************************************************************************* //",
+                1,
+            )
         self._write_file("system/controlDict", control_content)
 
     def _write_file(self, relative_path, content):

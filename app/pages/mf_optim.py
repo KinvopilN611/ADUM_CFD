@@ -62,12 +62,15 @@ from CFD_machine_learning import FIDELITY_HIGH, FIDELITY_LOW, WingOptimizer
 from multi_fidelity_campaign import (
     AVL_PATH,
     DEFAULT_CLUSTER_CONFIG,
+    DEFAULT_HF_INIT_SEED,
+    DEFAULT_N_HF_INIT,
     XFOIL_CONFIG,
     MultiFidelityCampaign,
     MultiFidelityEvaluator,
     evaluate_with_tweaks,
     get_conservative_bounds,
     plot_sensitivity_analysis,
+    run_hf_initial_phase,
 )
 try:
     from multi_fidelity_campaign import build_sensitivity_dashboard_figure
@@ -77,6 +80,7 @@ from modules.openfoam_runner.case_generator import (
     MeshConfig,
     compute_first_layer_thickness,
 )
+from modules.openfoam_runner.compute_profiles import get_compute_profile
 from synthetic_benchmark import SyntheticSolverAdapter
 
 # ---------------------------------------------------------------------------
@@ -94,6 +98,16 @@ PARAM_NAMES: List[str] = [
 N_PARAMS = 9
 DEFAULT_NACA_PROFILES = {"root": "2312", "tip": "1310"}
 TARGET_AREA_DEFAULT = 0.3  # m²
+
+
+def _compute_profile_name_for_ui_execution_mode(execution_mode: str) -> str:
+    """Map a UI execution mode to the explicit compute profile passed to the evaluator."""
+    mode = str(execution_mode).strip().lower()
+    if mode == "local":
+        return "local"
+    if mode == "cluster":
+        return "cluster"
+    raise ValueError(f"Unknown UI execution mode: {execution_mode!r}")
 
 
 def _parse_naca4_code(code: str) -> Tuple[float, float, float]:
@@ -197,6 +211,8 @@ class MFOptimState:
         self.n_low: int = 10
         self.n_iter: int = 5
         self.hf_budget: int = 50
+        self.n_hf_init: int = DEFAULT_N_HF_INIT
+        self.hf_init_seed: int = DEFAULT_HF_INIT_SEED
         self.xi_start: float = 0.15
         self.xi_end: float = 0.01
         self.freestream_velocity: float = 30.0
@@ -607,7 +623,14 @@ def run_campaign_task(
         log_q.put(f"[{ts}] {msg}")
 
     try:
-        log("=== Initializing Multi-Fidelity Campaign ===")
+        resolved_compute_profile = get_compute_profile(
+            explicit_profile=_compute_profile_name_for_ui_execution_mode(state.execution_mode)
+        )
+        log(
+            "=== Initializing Multi-Fidelity Campaign === "
+            f"compute_profile={resolved_compute_profile.name} "
+            f"data_version={resolved_compute_profile.data_version}"
+        )
         param_bounds = state.runtime_param_bounds()
         if not param_bounds:
             param_bounds = get_conservative_bounds(n_params=N_PARAMS)
@@ -630,21 +653,26 @@ def run_campaign_task(
                 "target_area": state.target_area,
                 "xfoil_config": {**XFOIL_CONFIG, "binary_path": state.xfoil_path},
                 "execution_mode": state.execution_mode,
+                "compute_profile": resolved_compute_profile.name,
                 "cluster_config": state.cluster_cfg_dict(),
                 "mesh_config": state.mesh_config(),
                 "avl_path": state.avl_path,
                 "te_thickness_coefficient": state.te_thickness_coefficient,
             }
             evaluator_parameters = inspect.signature(MultiFidelityEvaluator.__init__).parameters
+            dropped_kwargs = sorted(
+                name for name in evaluator_kwargs
+                if name not in evaluator_parameters
+            )
+            if dropped_kwargs:
+                log(
+                    "WARNING: evaluator constructor dropped kwargs: "
+                    + ", ".join(dropped_kwargs)
+                )
             compatible_kwargs = {
                 name: value for name, value in evaluator_kwargs.items()
                 if name in evaluator_parameters
             }
-            if "te_thickness_coefficient" not in evaluator_parameters:
-                log(
-                    "WARNING: loaded evaluator version does not accept te_thickness_coefficient; "
-                    "using its default NACA trailing-edge coefficient for this campaign."
-                )
             try:
                 if "freestream_velocity" in evaluator_parameters:
                     compatible_kwargs["freestream_velocity"] = state.freestream_velocity
@@ -665,6 +693,8 @@ def run_campaign_task(
             param_bounds=param_bounds,
             param_names=PARAM_NAMES,
             campaign_id=campaign_id or state.campaign_id or None,
+            n_hf_init=state.n_hf_init,
+            hf_init_seed=state.hf_init_seed,
         )
         campaign.naca_profiles = state.naca_profiles.copy()
 
@@ -723,33 +753,27 @@ def run_campaign_task(
         _write_parameter_gp_snapshot(campaign.campaign_id, optimizer, param_bounds)
 
         # ====================================================================
-        # Phase B — High-Fidelity Seed (best LF → OpenFOAM / Synthetic)
+        # Phase B — Space-filling HF initial design
         # ====================================================================
-        log("=== Phase B: HF Initial Seed ===")
-        has_seed = len([o for o in optimizer._observations if o.fidelity == FIDELITY_HIGH]) >= 1
-        if has_seed:
-            log("  Seed already present in checkpoint — skipping")
-        else:
-            lf_obs = [o for o in optimizer._observations if o.fidelity == FIDELITY_LOW]
-            lf_obs = [o for o in lf_obs if getattr(o, "converged", True)]
-            if lf_obs:
-                best_lf_idx = int(np.argmax([
-                    o.y.get("L_D_max", -1e9)
-                    for o in lf_obs
-                ]))
-                x_seed = lf_obs[best_lf_idx].X
-                res_h = evaluator.evaluate(x_seed, FIDELITY_HIGH)
-                if res_h:
-                    metrics = {m: np.array([res_h[m]]) for m in optimizer.metrics if res_h.get(m) is not None}
-                    if metrics:
-                        optimizer.add_observations(x_seed.reshape(1, -1), metrics, fidelity=FIDELITY_HIGH)
-                    log(f"  Seed ✓ CLmax={res_h.get('CLmax', 0):.3f}")
-                    campaign.save_checkpoint()
-                    _write_parameter_gp_snapshot(campaign.campaign_id, optimizer, param_bounds)
-                else:
-                    log("  Seed ✗ HF evaluation returned None")
-            else:
-                log("  No LF observations — skipping HF seed")
+        initial_ready = run_hf_initial_phase(
+            campaign,
+            param_bounds,
+            n_hf_init=campaign.n_hf_init,
+            hf_init_seed=campaign.hf_init_seed,
+            target_area=state.target_area,
+            log_fn=log,
+        )
+        _write_parameter_gp_snapshot(campaign.campaign_id, optimizer, param_bounds)
+        if not initial_ready:
+            hf_obs = [o for o in optimizer._observations if o.fidelity == FIDELITY_HIGH]
+            return {
+                "status": "hf_initial_failed",
+                "best_clmax": float(max((o.y.get("CLmax", 0.0) for o in hf_obs), default=0.0)),
+                "best_ld": float(max((o.y.get("L_D_max", 0.0) for o in hf_obs), default=0.0)),
+                "hf_obs": hf_obs,
+                "optimizer": optimizer,
+                "campaign": campaign,
+            }
 
         # ====================================================================
         # Phase C — Bayesian Optimization Loop
@@ -856,7 +880,7 @@ def _write_parameter_gp_snapshot(
     optimizer: WingOptimizer,
     param_bounds: List[Tuple[float, float]],
 ) -> None:
-    """Persist a compact, current CLmax GP slice for live UI rendering."""
+    """Persist compact current CLmax and L/D GP slices for live UI rendering."""
     try:
         lf_obs = [o for o in optimizer._observations if o.fidelity == FIDELITY_LOW]
         hf_obs = [o for o in optimizer._observations if o.fidelity == FIDELITY_HIGH]
@@ -866,10 +890,16 @@ def _write_parameter_gp_snapshot(
         hf_obs = [o for o in hf_obs if getattr(o, "converged", True)]
         best_hf = max(hf_obs, key=lambda obs: obs.y.get("L_D_max", -float("inf"))) if hf_obs else None
         anchor = best_hf.X if best_hf is not None else np.mean([obs.X for obs in lf_obs], axis=0)
-        surrogate = optimizer.surrogates["CLmax"]
-        lf_fit_mean, _ = surrogate.predict(np.asarray([obs.X for obs in lf_obs]), return_std=True)
-        hf_fit_mean = (
-            surrogate.predict(np.asarray([obs.X for obs in hf_obs]), return_std=True)[0]
+        cl_surrogate = optimizer.surrogates["CLmax"]
+        ld_surrogate = optimizer.surrogates["L_D_max"]
+        cl_lf_fit_mean, _ = cl_surrogate.predict(np.asarray([obs.X for obs in lf_obs]), return_std=True)
+        ld_lf_fit_mean, _ = ld_surrogate.predict(np.asarray([obs.X for obs in lf_obs]), return_std=True)
+        cl_hf_fit_mean = (
+            cl_surrogate.predict(np.asarray([obs.X for obs in hf_obs]), return_std=True)[0]
+            if hf_obs else np.asarray([])
+        )
+        ld_hf_fit_mean = (
+            ld_surrogate.predict(np.asarray([obs.X for obs in hf_obs]), return_std=True)[0]
             if hf_obs else np.asarray([])
         )
         panels = []
@@ -879,18 +909,25 @@ def _write_parameter_gp_snapshot(
             sweep = np.linspace(float(bounds[0]), float(bounds[1]), 50)
             inputs = np.tile(anchor, (len(sweep), 1))
             inputs[:, index] = sweep
-            mean, deviation = surrogate.predict(inputs, return_std=True)
+            cl_mean, cl_deviation = cl_surrogate.predict(inputs, return_std=True)
+            ld_mean, ld_deviation = ld_surrogate.predict(inputs, return_std=True)
             panels.append({
                 "name": name,
                 "x": sweep.tolist(),
-                "mean": np.nan_to_num(mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
-                "std": np.nan_to_num(deviation, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "mean": np.nan_to_num(cl_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "std": np.nan_to_num(cl_deviation, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
                 "lf_x": [float(obs.X[index]) for obs in lf_obs],
                 "lf_y": [float(obs.y.get("CLmax", 0.0)) for obs in lf_obs],
-                "lf_fit_y": np.nan_to_num(lf_fit_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "lf_fit_y": np.nan_to_num(cl_lf_fit_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
                 "hf_x": [float(obs.X[index]) for obs in hf_obs],
                 "hf_y": [float(obs.y.get("CLmax", 0.0)) for obs in hf_obs],
-                "hf_fit_y": np.nan_to_num(hf_fit_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "hf_fit_y": np.nan_to_num(cl_hf_fit_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "ld_mean": np.nan_to_num(ld_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "ld_std": np.nan_to_num(ld_deviation, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "ld_lf_y": [float(obs.y.get("L_D_max", 0.0)) for obs in lf_obs],
+                "ld_lf_fit_y": np.nan_to_num(ld_lf_fit_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
+                "ld_hf_y": [float(obs.y.get("L_D_max", 0.0)) for obs in hf_obs],
+                "ld_hf_fit_y": np.nan_to_num(ld_hf_fit_mean, nan=0.0, posinf=0.0, neginf=0.0).tolist(),
             })
 
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -924,35 +961,51 @@ def _create_parameter_gp_snapshot_from_checkpoint(
         return
 
     lf_pairs = [
-        (x, y) for x, y in zip(checkpoint.get("lf_X", []), checkpoint.get("lf_Y_clmax", []))
-        if y is not None
+        (x, cl, ld) for x, cl, ld in zip(
+            checkpoint.get("lf_X", []),
+            checkpoint.get("lf_Y_clmax", []),
+            checkpoint.get("lf_Y_ld", []),
+        )
+        if cl is not None and ld is not None
     ]
     hf_pairs = [
-        (x, y) for x, y in zip(checkpoint.get("hf_X", []), checkpoint.get("hf_Y_clmax", []))
-        if y is not None
+        (x, cl, ld) for x, cl, ld in zip(
+            checkpoint.get("hf_X", []),
+            checkpoint.get("hf_Y_clmax", []),
+            checkpoint.get("hf_Y_ld", []),
+        )
+        if cl is not None and ld is not None
     ]
     if len(lf_pairs) < 2:
         return
 
     optimizer = WingOptimizer(param_bounds, PARAM_NAMES)
     optimizer.add_observations(
-        np.asarray([x for x, _ in lf_pairs], dtype=float),
-        {"CLmax": np.asarray([y for _, y in lf_pairs], dtype=float)},
+        np.asarray([x for x, _, _ in lf_pairs], dtype=float),
+        {
+            "CLmax": np.asarray([cl for _, cl, _ in lf_pairs], dtype=float),
+            "L_D_max": np.asarray([ld for _, _, ld in lf_pairs], dtype=float),
+        },
         fidelity=FIDELITY_LOW,
         fit=False,
     )
     if hf_pairs:
         optimizer.add_observations(
-            np.asarray([x for x, _ in hf_pairs], dtype=float),
-            {"CLmax": np.asarray([y for _, y in hf_pairs], dtype=float)},
+            np.asarray([x for x, _, _ in hf_pairs], dtype=float),
+            {
+                "CLmax": np.asarray([cl for _, cl, _ in hf_pairs], dtype=float),
+                "L_D_max": np.asarray([ld for _, _, ld in hf_pairs], dtype=float),
+            },
             fidelity=FIDELITY_HIGH,
             fit=False,
         )
 
-    surrogate = optimizer.surrogates["CLmax"]
-    gp_state = checkpoint.get("gp_params", {}).get("CLmax", {})
-    surrogate.set_state(gp_state)
-    surrogate.fit()
+    gp_params = checkpoint.get("gp_params", {})
+    for metric in ("CLmax", "L_D_max"):
+        surrogate = optimizer.surrogates[metric]
+        gp_state = gp_params.get(metric, {})
+        surrogate.set_state(gp_state)
+        surrogate.fit()
     _write_parameter_gp_snapshot(campaign_id, optimizer, param_bounds)
 
 
@@ -1028,6 +1081,79 @@ def _build_parameter_gp_figure(snapshot: Dict[str, Any]):
     return fig
 
 
+def _build_parameter_ld_figure(snapshot: Dict[str, Any]):
+    """Build a 2x2 plot of LF/HF L/D observations and the L/D GP."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    panels = snapshot.get("panels", [])
+    fig = make_subplots(
+        rows=2,
+        cols=2,
+        subplot_titles=[panel.get("name", f"Parameter {i + 1}") for i, panel in enumerate(panels[:4])],
+        horizontal_spacing=0.09,
+        vertical_spacing=0.12,
+    )
+    for index, panel in enumerate(panels[:4]):
+        row, col = divmod(index, 2)
+        row += 1
+        col += 1
+        x_values = panel.get("x", [])
+        mean = np.asarray(panel.get("ld_mean", []), dtype=float)
+        std = np.asarray(panel.get("ld_std", []), dtype=float)
+        if len(x_values) and len(mean) == len(x_values) and len(std) == len(x_values):
+            fig.add_trace(go.Scatter(
+                x=x_values, y=(mean + std).tolist(), mode="lines",
+                line=dict(width=0), showlegend=False, hoverinfo="skip",
+            ), row=row, col=col)
+            fig.add_trace(go.Scatter(
+                x=x_values, y=(mean - std).tolist(), mode="lines",
+                line=dict(width=0), fill="tonexty", fillcolor="rgba(194,65,12,0.16)",
+                name="GP ±1σ", legendgroup="ld-gp", showlegend=index == 0,
+                hoverinfo="skip",
+            ), row=row, col=col)
+            fig.add_trace(go.Scatter(
+                x=x_values, y=mean.tolist(), mode="lines",
+                line=dict(color="#c2410c", width=2),
+                name="GP slice at best HF design",
+                legendgroup="ld-gp", showlegend=index == 0,
+            ), row=row, col=col)
+        fig.add_trace(go.Scatter(
+            x=panel.get("lf_x", []), y=panel.get("ld_lf_y", []), mode="markers",
+            marker=dict(color="#d97706", size=7, symbol="circle-open"),
+            name="LF acquired", legendgroup="ld-lf", showlegend=index == 0,
+        ), row=row, col=col)
+        if len(panel.get("ld_lf_fit_y", [])) == len(panel.get("lf_x", [])):
+            fig.add_trace(go.Scatter(
+                x=panel.get("lf_x", []), y=panel.get("ld_lf_fit_y", []), mode="markers",
+                marker=dict(color="#047857", size=7, symbol="square-open"),
+                name="GP at LF designs", legendgroup="ld-lf-fit", showlegend=index == 0,
+            ), row=row, col=col)
+        fig.add_trace(go.Scatter(
+            x=panel.get("hf_x", []), y=panel.get("ld_hf_y", []), mode="markers",
+            marker=dict(color="#be123c", size=8, symbol="diamond"),
+            name="HF acquired", legendgroup="ld-hf", showlegend=index == 0,
+        ), row=row, col=col)
+        if len(panel.get("ld_hf_fit_y", [])) == len(panel.get("hf_x", [])):
+            fig.add_trace(go.Scatter(
+                x=panel.get("hf_x", []), y=panel.get("ld_hf_fit_y", []), mode="markers",
+                marker=dict(color="#7c2d12", size=8, symbol="x"),
+                name="GP at HF designs", legendgroup="ld-hf-fit", showlegend=index == 0,
+            ), row=row, col=col)
+        fig.update_xaxes(title_text=panel.get("name", "Parameter"), row=row, col=col)
+        if col == 1:
+            fig.update_yaxes(title_text="L/D (objective AoA 4 deg)", row=row, col=col)
+
+    fig.update_layout(
+        title="L/D by planform parameter: acquired data and GP response",
+        template="plotly_white",
+        height=650,
+        margin=dict(t=90, b=35, l=45, r=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+    )
+    return fig
+
+
 def _read_diagnostics_csv() -> Optional[List[Dict[str, Any]]]:
     """Read bo_diagnostics.csv as a list of row dicts."""
     if not DIAGNOSTICS_CSV.exists():
@@ -1087,6 +1213,7 @@ def render():
     result_holder: Dict[str, Any] = {}   # filled by the io_bound callback
     live_plot = None
     live_parameter_plot = None
+    live_ld_parameter_plot = None
     live_results_table = None
     parameter_snapshot_stamp = [0]
     history_rows: List[Dict[str, Any]] = _read_campaign_history()
@@ -1191,6 +1318,25 @@ def render():
                         "HF Budget (Total Samples)",
                         value=state.hf_budget, min=10, format="%d",
                         on_change=lambda e: (setattr(state, "hf_budget", int(e.value or 10)), state.save()),
+                    ).props("outlined color=violet").classes("flex-1")
+
+                ui.label("HF Initial Sobol Design").classes("text-lg font-semibold text-gray-800 mb-2 mt-4")
+                with ui.row().classes("w-full gap-6 mb-4"):
+                    ui.number(
+                        "HF Initial Points",
+                        value=state.n_hf_init, min=1, format="%d",
+                        on_change=lambda e: (
+                            setattr(state, "n_hf_init", max(1, int(e.value or 1))),
+                            state.save(),
+                        ),
+                    ).props("outlined color=violet").classes("flex-1")
+                    ui.number(
+                        "HF Sobol Seed",
+                        value=state.hf_init_seed, format="%d",
+                        on_change=lambda e: (
+                            setattr(state, "hf_init_seed", int(e.value or 2024)),
+                            state.save(),
+                        ),
                     ).props("outlined color=violet").classes("flex-1")
 
                 ui.label("Acquisition Schedule (xi)").classes("text-lg font-semibold text-gray-800 mb-2 mt-4")
@@ -1548,6 +1694,8 @@ def render():
                 live_plot = ui.plotly(empty_fig).classes("w-full mb-4")
                 ui.label("Nine-parameter GP response").classes("text-sm font-semibold text-gray-700 mb-1")
                 live_parameter_plot = ui.plotly(go.Figure()).classes("w-full mb-4")
+                ui.label("Nine-parameter L/D GP response").classes("text-sm font-semibold text-gray-700 mb-1")
+                live_ld_parameter_plot = ui.plotly(go.Figure()).classes("w-full mb-4")
                 ui.label("High-fidelity observations").classes("text-sm font-semibold text-gray-700 mb-1")
                 live_results_table = ui.table(
                     columns=[
@@ -1779,7 +1927,7 @@ def render():
             pass
 
     def _update_live_parameter_plot():
-        if live_parameter_plot is None:
+        if live_parameter_plot is None and live_ld_parameter_plot is None:
             return
         try:
             snapshot_path = _parameter_gp_snapshot_path(state.campaign_id)
@@ -1795,7 +1943,10 @@ def render():
                 return
             snapshot = _read_parameter_gp_snapshot(state.campaign_id)
             if snapshot and snapshot.get("panels"):
-                live_parameter_plot.update_figure(_build_parameter_gp_figure(snapshot))
+                if live_parameter_plot is not None:
+                    live_parameter_plot.update_figure(_build_parameter_gp_figure(snapshot))
+                if live_ld_parameter_plot is not None:
+                    live_ld_parameter_plot.update_figure(_build_parameter_ld_figure(snapshot))
                 parameter_snapshot_stamp[0] = stamp
         except (OSError, RuntimeError, TypeError, ValueError):
             pass
@@ -1895,9 +2046,9 @@ def render():
 
             # ---- Tabs -------------------------------------------------------
             with ui.tabs().classes("w-full") as tabs:
-                tab_charts = ui.tab("📊 Charts", name="charts")
-                tab_logs = ui.tab("📋 BO Trace", name="trace")
-                tab_export = ui.tab("📦 Export", name="export")
+                tab_charts = ui.tab(name="charts", label="📊 Charts")
+                tab_logs = ui.tab(name="trace", label="📋 BO Trace")
+                tab_export = ui.tab(name="export", label="📦 Export")
 
             with ui.tab_panels(tabs, value="charts").classes("w-full mt-4"):
                 # ---- CHARTS tab -------------------------------------------
@@ -1915,6 +2066,10 @@ def render():
                                     "text-sm font-semibold text-gray-700 mt-2 mb-2"
                                 )
                                 ui.plotly(_build_parameter_gp_figure(parameter_snapshot)).classes("w-full")
+                                ui.label("Fixed-profile planform GP response (L/D)").classes(
+                                    "text-sm font-semibold text-gray-700 mt-4 mb-2"
+                                )
+                                ui.plotly(_build_parameter_ld_figure(parameter_snapshot)).classes("w-full")
                         except Exception as e:
                             ui.label(f"Parameter GP chart unavailable: {e}").classes(
                                 "text-xs text-gray-400 mt-2"

@@ -1,5 +1,19 @@
 import os
 
+
+class ZeroForceCoeffsError(RuntimeError):
+    """Raised when forceCoeffs reports zero lift and drag for the full recent window."""
+
+
+def force_coefficients_zero_last_20(cl_values, cd_values, window=20):
+    """True only if both coefficient histories have window recorded values at exactly 0.0."""
+    if len(cl_values) < window or len(cd_values) < window:
+        return False
+    cl_tail = cl_values[-window:]
+    cd_tail = cd_values[-window:]
+    return all(value == 0.0 for value in cl_tail) and all(value == 0.0 for value in cd_tail)
+
+
 class Extractor:
     def __init__(self, case_dir):
         self.case_dir = case_dir
@@ -50,7 +64,7 @@ class Extractor:
             if not data_lines:
                 print(f"[Extractor] No data lines found in {dat_file}")
                 return None
-            
+
             # Determine indices from header if possible
             # Standard header: # Time    Cm    Cd    Cl    ...
             # v2012 header: # Time Cd Cs Cl CmRoll CmPitch CmYaw ...
@@ -77,6 +91,22 @@ class Extractor:
                     
                     if len(found_map) >= 3:
                         idx_map = found_map
+
+            cl_history = []
+            cd_history = []
+            for line in data_lines:
+                p = [part.replace('(', '').replace(')', '') for part in line.split()]
+                if len(p) > max(idx_map.values()):
+                    try:
+                        cl_history.append(float(p[idx_map['Cl']]))
+                        cd_history.append(float(p[idx_map['Cd']]))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+            if force_coefficients_zero_last_20(cl_history, cd_history):
+                raise ZeroForceCoeffsError(
+                    "ForceCoeffs guard failed: Cl and Cd are exactly 0.0 for the last 20 "
+                    "recorded iterations"
+                )
             
             # Get conversion status
             is_converged = False
@@ -124,6 +154,8 @@ class Extractor:
                 "IsConverged": is_converged
             }
             
+        except ZeroForceCoeffsError:
+            raise
         except Exception as e:
             print(f"[Extractor] Error parsing {dat_file}: {e}")
             return None

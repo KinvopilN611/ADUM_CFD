@@ -28,5 +28,5 @@ def get_imports(filepath):
         print(f"Error: {e}")
 
 if __name__ == "__main__":
-    pyd = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64\python\openvsp\openvsp\_vsp.pyd"
+    pyd = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\python\openvsp\openvsp\_vsp.pyd"
     get_imports(pyd)

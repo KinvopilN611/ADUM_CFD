@@ -2,7 +2,7 @@ import sys
 import os
 
 # Root of the VSP installation
-vsp_base = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64"
+vsp_base = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64"
 python_root = os.path.join(vsp_base, "python")
 
 # Add the directories containing the packages

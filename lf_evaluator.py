@@ -11,11 +11,13 @@ from typing import Dict, Optional, Tuple
 import math
 
 import numpy as np
+import pandas as pd
 import logging
 
 from avl_integration.avl_runner import AVLRunner
 from xflr5_integration.parametric_wing import ParametricWing
 from xfoil_runner import XFoilRunner, XFoilResult
+from binary_paths import LF_XFOIL_DEFAULT_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +40,91 @@ def ld_from_forces(cl: Optional[float], cd: Optional[float]) -> Optional[float]:
 
 AVL_LD_MAX_PHYSICAL = 40.0
 
+LF_REYNOLDS_MIN = 1e5
+LF_REYNOLDS_MAX = 1e6
+LF_VELOCITY = 20.0
+LF_KINEMATIC_VISCOSITY = 1.5e-5
+LF_DATA_VERSION = "ld-at-4deg-v3-lf-viscous"
+
+
+def clamp_lf_reynolds(mean_chord: float) -> Tuple[float, bool]:
+    """Compute Re for the LF model and clamp it to the XFoil operating range."""
+    raw_re = LF_VELOCITY * float(mean_chord) / LF_KINEMATIC_VISCOSITY
+    clamped_re = float(np.clip(raw_re, LF_REYNOLDS_MIN, LF_REYNOLDS_MAX))
+    return clamped_re, clamped_re != raw_re
+
+
+def select_attached_cdcl_pairs(
+    polar: pd.DataFrame,
+    stall_aoa: Optional[float] = None,
+) -> Optional[np.ndarray]:
+    """Select low-CL, minimum-CD, and high-CL points from attached XFoil data."""
+    if polar is None or not isinstance(polar, pd.DataFrame) or polar.empty:
+        return None
+    required = {"Cl", "Cd"}
+    if not required.issubset(polar.columns):
+        return None
+
+    data = polar.copy()
+    if "AoA" in data.columns and stall_aoa is not None:
+        data = data[np.isfinite(data["AoA"]) & (data["AoA"] <= float(stall_aoa) + 1e-9)]
+    data = data[
+        np.isfinite(data["Cl"].to_numpy(dtype=float))
+        & np.isfinite(data["Cd"].to_numpy(dtype=float))
+        & (data["Cd"].to_numpy(dtype=float) > 0.0)
+    ]
+    if len(data) < 3:
+        return None
+
+    data = data.sort_values("Cl").drop_duplicates(subset=["Cl"])
+    if len(data) < 3:
+        return None
+
+    minimum_index = int(np.argmin(data["Cd"].to_numpy(dtype=float)))
+    if minimum_index == 0 or minimum_index == len(data) - 1:
+        middle_index = len(data) // 2
+    else:
+        middle_index = minimum_index
+
+    selected = data.iloc[[0, middle_index, len(data) - 1]]
+    pairs = np.column_stack([
+        selected["Cl"].to_numpy(dtype=float),
+        selected["Cd"].to_numpy(dtype=float),
+    ])
+    if pairs.shape != (3, 2) or not np.all(np.isfinite(pairs)):
+        return None
+    return pairs
+
+
+def fit_cdcl_coefficients(
+    polar: pd.DataFrame,
+    stall_aoa: Optional[float] = None,
+    section_name: str = "section",
+    converged: bool = True,
+) -> Optional[Tuple[float, float, float, float, float, float]]:
+    """Return three (CL, CD) points for AVL CDCL from the attached XFoil polar."""
+    if not converged:
+        logger.warning(
+            "XFoil polar for %s did not converge enough points; omitting CDCL block; "
+            "AVL will run inviscid for this section",
+            section_name,
+        )
+        return None
+    pairs = select_attached_cdcl_pairs(polar, stall_aoa)
+    if pairs is None:
+        logger.warning(
+            "XFoil polar for %s has too few converged points; omitting CDCL block; "
+            "AVL will run inviscid for this section",
+            section_name,
+        )
+        return None
+    return tuple(float(value) for value in pairs.reshape(-1))
+
 @dataclass
 class XFoilConfig:
     """Configuration for XFoil stall-aware section analysis."""
 
-    binary_path: str = r"C:\Users\Uporabnik\Downloads\XFOIL6.99\xfoil.exe"
+    binary_path: str = LF_XFOIL_DEFAULT_PATH
     reynolds: float = 500000.0
     aoa_start: float = -2.0
     aoa_stop: float = 20.0
@@ -85,18 +167,29 @@ class LowFidelityEvaluator:
         """Evaluate one wing at the configured fixed AoA."""
         if v_inf <= 0:
             raise ValueError("v_inf must be > 0")
+        mean_chord = (float(wing.root_chord) + float(wing.tip_chord)) / 2.0
+        lf_reynolds, reynolds_clamped = clamp_lf_reynolds(mean_chord)
+        if reynolds_clamped:
+            logger.warning(
+                "LF Reynolds %.0f from mean chord %.6f m was clamped to [%.0f, %.0f]",
+                LF_VELOCITY * mean_chord / LF_KINEMATIC_VISCOSITY,
+                mean_chord,
+                LF_REYNOLDS_MIN,
+                LF_REYNOLDS_MAX,
+            )
         root_naca, tip_naca = self._extract_naca_codes_from_wing(wing)
         logger.info("  XFoil sections: root=NACA%s tip=NACA%s", root_naca, tip_naca)
+        logger.info("  XFoil Reynolds: Re=%.0f (mean chord=%.6f m)", lf_reynolds, mean_chord)
         root_sec = self.xfoil_runner.run_naca_polar(
             root_naca,
-            reynolds=self.xfoil_config.reynolds,
+            reynolds=lf_reynolds,
             aoa_start=self.xfoil_config.aoa_start,
             aoa_stop=self.xfoil_config.aoa_stop,
             aoa_step=self.xfoil_config.aoa_step,
         )
         tip_sec = self.xfoil_runner.run_naca_polar(
             tip_naca,
-            reynolds=self.xfoil_config.reynolds,
+            reynolds=lf_reynolds,
             aoa_start=self.xfoil_config.aoa_start,
             aoa_stop=self.xfoil_config.aoa_stop,
             aoa_step=self.xfoil_config.aoa_step,
@@ -107,12 +200,27 @@ class LowFidelityEvaluator:
             tip_sec.converged, tip_sec.cl_max, tip_sec.aoa_stall, tip_sec.stall_detected
         )
 
+        cdcl_root = fit_cdcl_coefficients(
+            root_sec.polar,
+            root_sec.aoa_stall if root_sec.stall_detected else None,
+            section_name="root",
+            converged=root_sec.converged,
+        )
+        cdcl_tip = fit_cdcl_coefficients(
+            tip_sec.polar,
+            tip_sec.aoa_stall if tip_sec.stall_detected else None,
+            section_name="tip",
+            converged=tip_sec.converged,
+        )
+
         avl_res = self.avl_runner.analyze(
             wing,
             v_inf=v_inf,
             alpha_start=0.0,
             alpha_end=20.0,
             alpha_step=1.0,
+            cdcl_root=cdcl_root,
+            cdcl_tip=cdcl_tip,
         )
         if not avl_res or "polar" not in avl_res:
             return None

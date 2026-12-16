@@ -7,6 +7,9 @@ import json
 import copy
 import time
 import shlex
+import math
+import queue
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from .case_generator import (
@@ -22,9 +25,20 @@ from .case_generator import (
     record_estimate_ratios,
 )
 from .extractor import Extractor
+from .extractor import ZeroForceCoeffsError
 from .cluster_runner import ClusterRunner, ClusterConfig
 from .parse_mesh_summary import (
     faces_with_layers_histogram, is_minor_check_mesh_failure, parse_mesh_summary,
+    LOCAL_MAX_SEVERE_FRACTION, MeshPostValidationError, parse_check_mesh_cell_count,
+    validate_post_mesh,
+)
+from .compute_profiles import (
+    CLUSTER_PROFILE,
+    ComputeProfile,
+    compute_wall_layer,
+    evaluate_ld_convergence,
+    get_compute_profile,
+    validate_compute_profile,
 )
 import logging
 
@@ -80,6 +94,9 @@ class LayerReport:
     castellated_cells: int = 0
     max_non_ortho: float | None = None
     max_skewness: float | None = None
+    severe_non_ortho_faces: int | None = None
+    internal_faces: int | None = None
+    severe_fraction: float | None = None
     check_mesh_passed: bool = False
     failed_checks: list[str] = field(default_factory=list)
     degraded: bool = False
@@ -107,7 +124,11 @@ def _read_layer_histogram(case_dir: Path) -> dict[str, int] | None:
         return None
 
 
-def parse_layer_statistics(log_path: str, mesh_config: MeshConfig | None = None) -> LayerReport:
+def parse_layer_statistics(
+    log_path: str,
+    mesh_config: MeshConfig | None = None,
+    local_execution: bool = True,
+) -> LayerReport:
     """Parse snappyHexMesh layer stats and neighboring checkMesh output."""
     cfg = mesh_config or MeshConfig()
     path = Path(log_path)
@@ -174,15 +195,33 @@ def parse_layer_statistics(log_path: str, mesh_config: MeshConfig | None = None)
     if not check_text:
         report.reasons.append("Missing checkMesh result")
     else:
-        check_cell_matches = re.findall(r"(?:nCells|cells)\s*[:=]\s*(\d+)", check_text, re.IGNORECASE)
-        if check_cell_matches:
-            report.n_cells = int(check_cell_matches[-1])
+        try:
+            report.n_cells = parse_check_mesh_cell_count(check_text)
+        except MeshPostValidationError as exc:
+            report.reasons.append(str(exc))
         ortho_matches = re.findall(r"Mesh non-orthogonality Max:\s*([\d.eE+-]+)", check_text)
         skew_matches = re.findall(r"Max skewness\s*=\s*([\d.eE+-]+)", check_text)
+        severe_matches = re.findall(
+            r"Number of severely non-orthogonal \(> 70 degrees\) faces:\s*(\d+)",
+            check_text,
+        )
+        internal_matches = re.findall(r"[ \t]*internal faces:[ \t]*(\d+)", check_text)
         if ortho_matches:
             report.max_non_ortho = float(ortho_matches[-1])
         if skew_matches:
             report.max_skewness = float(skew_matches[-1])
+        if severe_matches:
+            report.severe_non_ortho_faces = int(severe_matches[-1])
+        if internal_matches:
+            report.internal_faces = int(internal_matches[-1])
+        if (
+            report.severe_non_ortho_faces is not None
+            and report.internal_faces is not None
+            and report.internal_faces > 0
+        ):
+            report.severe_fraction = (
+                report.severe_non_ortho_faces / report.internal_faces
+            )
         failed_count = re.findall(r"Failed\s+(\d+)\s+mesh checks?", check_text, re.IGNORECASE)
         report.check_mesh_passed = bool(
             re.search(r"\bMesh OK\.", check_text)
@@ -259,30 +298,85 @@ def parse_layer_statistics(log_path: str, mesh_config: MeshConfig | None = None)
                 f"(threshold {cfg.wing_root_min_avg_layer_fraction:.0%})"
             )
 
-    # A single checkMesh failure with mildly out-of-range ortho/skew is accepted as degraded.
-    minor_check_failure = is_minor_check_mesh_failure(
-        report.check_mesh_passed, report.failed_checks, report.max_non_ortho, report.max_skewness
-    )
-    mild_quality = (
-        report.check_mesh_passed
-        and report.max_non_ortho is not None and report.max_non_ortho <= 80.0
-        and report.max_skewness is not None and report.max_skewness <= 6.0
-    )
-    if minor_check_failure or mild_quality:
-        if (report.max_non_ortho or 0.0) > 70.0 or (report.max_skewness or 0.0) > 4.0 or minor_check_failure:
-            report.degraded = True
-            logger.warning(
-                "checkMesh quality borderline (max_non_ortho=%s, max_skewness=%s); "
-                "accepting mesh as degraded",
-                report.max_non_ortho, report.max_skewness,
-            )
-    else:
+    if local_execution:
         if not report.check_mesh_passed:
             report.reasons.append("checkMesh did not pass")
-        if report.max_non_ortho is None or report.max_non_ortho > 70.0:
-            report.reasons.append("max non-orthogonality missing or > 70")
-        if report.max_skewness is None or report.max_skewness > 4.0:
-            report.reasons.append("max skewness missing or > 4")
+        if report.failed_checks:
+            report.reasons.append(
+                "checkMesh reported failed checks: " + "; ".join(report.failed_checks)
+            )
+        if report.max_skewness is None:
+            report.reasons.append("max skewness unavailable (existing limit: <= 4)")
+        elif report.max_skewness > 4.0:
+            report.reasons.append(
+                f"max skewness {report.max_skewness:.6g} exceeds existing limit 4"
+            )
+
+        if report.max_non_ortho is None:
+            report.reasons.append(
+                "max non-orthogonality unavailable (local limits: <=70 normal, "
+                ">70 and <90 degraded, >=90 hard fail)"
+            )
+        elif report.max_non_ortho <= 70.0:
+            pass
+        elif report.max_non_ortho < 90.0:
+            if report.severe_fraction is None:
+                report.reasons.append(
+                    "severe non-orthogonal face fraction unavailable "
+                    f"(severe count={report.severe_non_ortho_faces if report.severe_non_ortho_faces is not None else 'missing'}, "
+                    f"internal faces={report.internal_faces if report.internal_faces is not None else 'missing'}); "
+                    f"local limit is <= {LOCAL_MAX_SEVERE_FRACTION:.3f}"
+                )
+            elif report.severe_fraction > LOCAL_MAX_SEVERE_FRACTION:
+                report.reasons.append(
+                    f"severe non-orthogonal face fraction "
+                    f"{report.severe_fraction:.6g} exceeds local limit "
+                    f"{LOCAL_MAX_SEVERE_FRACTION:.3f} "
+                    f"(severe count={report.severe_non_ortho_faces}, "
+                    f"internal faces={report.internal_faces})"
+                )
+            elif report.check_mesh_passed and not report.failed_checks:
+                report.degraded = True
+                logger.warning(
+                    "Local checkMesh quality is degraded: max_non_ortho=%.6g, "
+                    "severe_non_ortho_faces=%s, internal_faces=%s, severe_fraction=%.6g "
+                    "(limit=%.3f)",
+                    report.max_non_ortho,
+                    report.severe_non_ortho_faces,
+                    report.internal_faces,
+                    report.severe_fraction,
+                    LOCAL_MAX_SEVERE_FRACTION,
+                )
+        else:
+            report.reasons.append(
+                f"max non-orthogonality {report.max_non_ortho:.6g} reaches the "
+                f"local hard-fail limit 90"
+            )
+    else:
+        # A single checkMesh failure with mildly out-of-range ortho/skew is accepted as degraded.
+        minor_check_failure = is_minor_check_mesh_failure(
+            report.check_mesh_passed, report.failed_checks, report.max_non_ortho, report.max_skewness
+        )
+        mild_quality = (
+            report.check_mesh_passed
+            and report.max_non_ortho is not None and report.max_non_ortho <= 80.0
+            and report.max_skewness is not None and report.max_skewness <= 6.0
+        )
+        if minor_check_failure or mild_quality:
+            if (report.max_non_ortho or 0.0) > 70.0 or (report.max_skewness or 0.0) > 4.0 or minor_check_failure:
+                report.degraded = True
+                logger.warning(
+                    "checkMesh quality borderline (max_non_ortho=%s, max_skewness=%s); "
+                    "accepting mesh as degraded",
+                    report.max_non_ortho, report.max_skewness,
+                )
+        else:
+            if not report.check_mesh_passed:
+                report.reasons.append("checkMesh did not pass")
+            if report.max_non_ortho is None or report.max_non_ortho > 70.0:
+                report.reasons.append("max non-orthogonality missing or > 70")
+            if report.max_skewness is None or report.max_skewness > 4.0:
+                report.reasons.append("max skewness missing or > 4")
     illegal = re.search(r"Finished meshing with\s+(\d+)\s+illegal faces", text)
     if illegal and int(illegal.group(1)) > 0:
         report.reasons.append(f"snappyHexMesh finished with {int(illegal.group(1))} illegal faces")
@@ -416,7 +510,10 @@ def _resolve_stl_surface(stl_info):
 # ── Mesh Cache ────────────────────────────────────────────────────────────────
 
 def compute_mesh_cache_key(
-    stl_info, mesh_config: MeshConfig, adaptive_target_cells: int | None = None
+    stl_info,
+    mesh_config: MeshConfig,
+    adaptive_target_cells: int | None = None,
+    profile_token: str | None = None,
 ) -> str:
     """Hash STL contents and all effective mesh fields; ignore AoA and solver inputs."""
     h = hashlib.sha256()
@@ -433,6 +530,9 @@ def compute_mesh_cache_key(
         h.update(len(content).to_bytes(8, "big"))
         h.update(content)
     h.update(compute_mesh_config_hash(mesh_config).encode("utf-8"))
+    h.update(str(adaptive_target_cells).encode("utf-8"))
+    if profile_token is not None:
+        h.update(profile_token.encode("utf-8"))
     return h.hexdigest()
 
 
@@ -447,6 +547,19 @@ def _read_mesh_stamp(base_dir: str, expected_key: str) -> dict | None:
     try:
         data = json.loads(stamp_path.read_text(encoding="utf-8"))
         if data.get("key") == expected_key and data.get("valid"):
+            boundary_path = Path(base_dir) / "constant" / "polyMesh" / "boundary"
+            if not boundary_path.exists():
+                return None
+            boundary_text = boundary_path.read_text(encoding="utf-8", errors="replace")
+            block = re.search(
+                r"(?ms)^[ \t]*wing_surface[ \t]*\r?\n[ \t]*\{(?P<body>.*?)^[ \t]*\}",
+                boundary_text,
+            )
+            if not block:
+                return None
+            nfaces = re.search(r"\bnFaces\s+(\d+)", block.group("body"))
+            if not nfaces or int(nfaces.group(1)) <= 0:
+                return None
             return data
     except (OSError, json.JSONDecodeError, KeyError):
         pass
@@ -570,10 +683,14 @@ def clear_mesh_artifacts(base_dir: str) -> None:
                     shutil.rmtree(case_dir, ignore_errors=True)
 
 
-def parse_mesh_quality(case_dir, mesh_config: MeshConfig | None = None):
+def parse_mesh_quality(
+    case_dir,
+    mesh_config: MeshConfig | None = None,
+    local_execution: bool = True,
+):
     """Compatibility wrapper around the detailed layer/checkMesh report."""
     log_path = os.path.join(case_dir, "log.snappyHexMesh")
-    report = parse_layer_statistics(log_path, mesh_config)
+    report = parse_layer_statistics(log_path, mesh_config, local_execution=local_execution)
     surface = report.patches.get("wing_surface")
     return {
         "valid": report.valid,
@@ -592,6 +709,9 @@ def parse_mesh_quality(case_dir, mesh_config: MeshConfig | None = None):
         "castellated_cells": report.castellated_cells,
         "max_non_ortho": report.max_non_ortho,
         "max_skewness": report.max_skewness,
+        "severe_non_ortho_faces": report.severe_non_ortho_faces,
+        "internal_faces": report.internal_faces,
+        "severe_fraction": report.severe_fraction,
         "coverage_wing": (surface.coverage_fraction if surface else None),
         "avg_layers_wing": (surface.average_layers if surface else None),
         "coverage_root": (
@@ -602,6 +722,431 @@ def parse_mesh_quality(case_dir, mesh_config: MeshConfig | None = None):
             surface.overall_thickness_m if surface else None
         ),
     }
+
+
+def _parse_force_coefficients(case_dir: str | Path) -> tuple[list[float], list[float], list[float]]:
+    base = Path(case_dir) / "postProcessing" / "forceCoeffs"
+    dat_file = None
+    for time_dir in sorted(base.glob("*"), key=lambda path: float(path.name) if path.name.replace(".", "", 1).isdigit() else float("-inf")):
+        if not time_dir.is_dir():
+            continue
+        for name in ("coefficient.dat", "forceCoeffs.dat"):
+            candidate = time_dir / name
+            if candidate.is_file():
+                dat_file = candidate
+                break
+        if dat_file is not None:
+            break
+
+    if dat_file is None:
+        return [], [], []
+
+    header = None
+    rows = []
+    for line in dat_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            header = stripped.lstrip("#").strip().split()
+            continue
+        rows.append(stripped)
+
+    columns = {name.lower(): index for index, name in enumerate(header or [])}
+    time_index = columns.get("time", 0)
+    cm_index = columns.get("cm", columns.get("cmpitch", 1))
+    cd_index = columns.get("cd", 1)
+    cl_index = columns.get("cl", 2)
+    times = []
+    cds = []
+    cls = []
+    for row in rows:
+        parts = [part.replace("(", "").replace(")", "") for part in row.split()]
+        try:
+            times.append(float(parts[time_index]))
+            cds.append(float(parts[cd_index]))
+            cls.append(float(parts[cl_index]))
+        except (IndexError, ValueError):
+            continue
+    return times, cds, cls
+
+
+def _ld_history(case_dir: str | Path) -> list[float]:
+    _, cds, cls = _parse_force_coefficients(case_dir)
+    return [
+        cl / cd
+        for cl, cd in zip(cls, cds)
+        if math.isfinite(cl) and math.isfinite(cd) and cd != 0.0
+    ]
+
+
+def _rewrite_control_dict_stop_at(case_dir: str | Path) -> bool:
+    control_path = Path(case_dir) / "system" / "controlDict"
+    if not control_path.is_file():
+        return False
+    text = control_path.read_text(encoding="utf-8", errors="replace")
+    rewritten, count = re.subn(r"(?m)^([ \t]*stopAt[ \t]+)\S+([ \t]*;)", r"\1writeNow\2", text)
+    if count == 0:
+        return False
+    temporary = control_path.with_suffix(".controlDict.tmp")
+    temporary.write_text(rewritten, encoding="utf-8")
+    temporary.replace(control_path)
+    return True
+
+
+def _safe_print_summary(text: str) -> None:
+    """Best-effort console output; never let console failures reach the solver monitor."""
+    try:
+        print(text, flush=True)
+    except Exception:
+        pass
+
+
+def _start_console_summary_printer() -> tuple[queue.Queue, threading.Thread]:
+    summaries: queue.Queue = queue.Queue()
+
+    def drain() -> None:
+        while True:
+            text = summaries.get()
+            if text is None:
+                return
+            _safe_print_summary(text)
+
+    thread = threading.Thread(target=drain, name="openfoam-console-summary", daemon=True)
+    thread.start()
+    return summaries, thread
+
+
+def _run_ld_monitor_loop(
+    case_dir: str | Path,
+    profile,
+    process,
+    stop_event: threading.Event,
+    summary_queue: queue.Queue | None = None,
+    poll_interval: float = 0.25,
+) -> dict:
+    """Poll one local coefficient history independently of solver stdout."""
+    case_path = Path(case_dir)
+    monitor_path = case_path / "monitor.log"
+    monitor_path.parent.mkdir(parents=True, exist_ok=True)
+
+    status = {
+        "ld_mean": None,
+        "spread": None,
+        "shift": None,
+        "range": None,
+        "hold_count": 0,
+        "iterations": 0,
+        "converged": False,
+        "stop_reason": "error",
+        "monitor_error": None,
+    }
+    convergence_rewritten = False
+    last_logged_iterations = 0
+    last_summary_iterations = 0
+    transient_failures = 0
+
+    try:
+        monitor_handle = monitor_path.open("w", encoding="utf-8")
+    except OSError as exc:
+        status["monitor_error"] = f"could not open monitor.log: {exc}"
+        return status
+
+    with monitor_handle:
+        try:
+            monitor_handle.write(
+                f"profile={profile.name} minimum_iterations={profile.min_iterations} "
+                f"window={profile.convergence_window} "
+                f"spread_limit={profile.convergence_spread_limit} "
+                f"mean_shift_limit={profile.convergence_mean_shift_limit} "
+                f"range_cap={profile.convergence_range_cap} "
+                f"hold_rows={profile.convergence_hold_rows} "
+                f"hard_iteration_cap={profile.hard_iteration_cap}\n"
+            )
+            monitor_handle.flush()
+        except Exception as exc:
+            status["monitor_error"] = repr(exc)
+            status["stop_reason"] = "error"
+            return status
+
+        while not stop_event.is_set():
+            try:
+                returncode = process.poll()
+                history = _ld_history(case_path)
+                iterations = len(history)
+                transient_failures = 0
+
+                if iterations != last_logged_iterations:
+                    if iterations > 0:
+                        snapshot = evaluate_ld_convergence(
+                            history,
+                            profile,
+                            hard_cap_hit=iterations >= profile.hard_iteration_cap,
+                        )
+                        status.update(snapshot)
+
+                        decision = "continue"
+                        if iterations >= profile.hard_iteration_cap:
+                            decision = "stop-cap"
+                        elif iterations >= profile.min_iterations and snapshot["converged"]:
+                            decision = "stop-converged"
+
+                        monitor_handle.write(
+                            f"iteration={iterations} "
+                            f"spread={snapshot['spread'] if snapshot['spread'] is not None else 'unknown'} "
+                            f"shift={snapshot['shift'] if snapshot['shift'] is not None else 'unknown'} "
+                            f"range={snapshot['range'] if snapshot['range'] is not None else 'unknown'} "
+                            f"hold_count={snapshot['hold_count']} "
+                            f"ld_mean="
+                            f"{snapshot['ld_mean'] if snapshot['ld_mean'] is not None else 'unknown'} "
+                            f"decision={decision}\n"
+                        )
+                        monitor_handle.flush()
+                        last_logged_iterations = iterations
+
+                        if summary_queue is not None and (
+                            iterations - last_summary_iterations >= 50
+                        ):
+                            summary_queue.put(
+                                f"monitor summary iteration={iterations} "
+                                f"spread={snapshot['spread'] if snapshot['spread'] is not None else 'unknown'} "
+                                f"shift={snapshot['shift'] if snapshot['shift'] is not None else 'unknown'} "
+                                f"range={snapshot['range'] if snapshot['range'] is not None else 'unknown'} "
+                                f"hold_count={snapshot['hold_count']} "
+                                f"ld_mean={snapshot['ld_mean'] if snapshot['ld_mean'] is not None else 'unknown'} "
+                                f"decision={decision}"
+                            )
+                            last_summary_iterations = iterations - (iterations % 50)
+
+                        if iterations >= profile.hard_iteration_cap:
+                            status["converged"] = False
+                            status["stop_reason"] = "cap"
+                            monitor_handle.write(
+                                f"iteration={iterations} spread={snapshot['spread']} "
+                                f"shift={snapshot['shift'] if snapshot['shift'] is not None else 'unknown'} "
+                                f"range={snapshot['range'] if snapshot['range'] is not None else 'unknown'} "
+                                f"hold_count={snapshot['hold_count']} "
+                                f"decision=hard-cap reached\n"
+                            )
+                            monitor_handle.flush()
+                            break
+
+                        if iterations >= profile.min_iterations and snapshot["converged"]:
+                            convergence_rewritten = _rewrite_control_dict_stop_at(case_path)
+                            transient_failures = 0
+                            if convergence_rewritten:
+                                status["converged"] = True
+                                status["stop_reason"] = "converged"
+                                rewrite_time = time.strftime(
+                                    "%Y-%m-%dT%H:%M:%SZ",
+                                    time.gmtime(),
+                                )
+                                monitor_handle.write(
+                                    f"iteration={iterations} rewrite_time={rewrite_time} "
+                                    f"shift={snapshot['shift']} "
+                                    f"range={snapshot['range']} "
+                                    f"hold_count={snapshot['hold_count']} "
+                                    f"decision=writeNow stopAt=replaced\n"
+                                )
+                                monitor_handle.flush()
+                                break
+
+                            status["monitor_error"] = "could not rewrite stopAt to writeNow"
+                            status["stop_reason"] = "error"
+                            monitor_handle.write(
+                                f"iteration={iterations} spread={snapshot['spread']} "
+                                f"decision=error rewrite-stopAt-failed\n"
+                            )
+                            monitor_handle.flush()
+                            break
+
+                if returncode is not None:
+                    history = _ld_history(case_path)
+                    iterations = len(history)
+                    times, _, _ = _parse_force_coefficients(case_path)
+                    last_time = times[-1] if times else "unknown"
+                    snapshot = evaluate_ld_convergence(
+                        history,
+                        profile,
+                        hard_cap_hit=iterations >= profile.hard_iteration_cap,
+                    )
+                    status.update(snapshot)
+
+                    if convergence_rewritten:
+                        status["converged"] = True
+                        status["stop_reason"] = "converged"
+                    elif returncode != 0:
+                        status["converged"] = False
+                        status["stop_reason"] = "error"
+                        status["monitor_error"] = f"solver exit code={returncode}"
+                    elif iterations >= profile.hard_iteration_cap:
+                        status["converged"] = False
+                        status["stop_reason"] = "cap"
+                    elif iterations >= profile.min_iterations and snapshot["converged"]:
+                        status["converged"] = True
+                        status["stop_reason"] = "converged"
+                    else:
+                        status["converged"] = False
+                        status["stop_reason"] = "error"
+                        status["monitor_error"] = "solver ended before convergence or hard cap"
+
+                    monitor_handle.write(
+                        f"iteration={iterations} last_time={last_time} "
+                        f"spread={snapshot['spread'] if snapshot['spread'] is not None else 'unknown'} "
+                        f"shift={snapshot['shift'] if snapshot['shift'] is not None else 'unknown'} "
+                        f"range={snapshot['range'] if snapshot['range'] is not None else 'unknown'} "
+                        f"hold_count={snapshot['hold_count']} "
+                        f"decision=process-ended stop_reason={status['stop_reason']} "
+                        f"exit_code={returncode}\n"
+                    )
+                    monitor_handle.flush()
+                    break
+            except OSError as exc:
+                transient_failures += 1
+                error_text = repr(exc)
+                try:
+                    monitor_handle.write(
+                        f"decision=retry-failure error={error_text} "
+                        f"consecutive_failures={transient_failures}/5\n"
+                    )
+                    monitor_handle.flush()
+                except Exception:
+                    pass
+
+                if transient_failures >= 5:
+                    status["monitor_error"] = error_text
+                    status["stop_reason"] = "error"
+                    try:
+                        monitor_handle.write(
+                            f"decision=error error={error_text}\n"
+                        )
+                        monitor_handle.flush()
+                    except Exception:
+                        pass
+                    break
+            except Exception as exc:
+                error_text = repr(exc)
+                status["monitor_error"] = error_text
+                status["stop_reason"] = "error"
+                try:
+                    monitor_handle.write(
+                        f"decision=error error={error_text}\n"
+                    )
+                    monitor_handle.flush()
+                except Exception:
+                    pass
+                break
+
+            stop_event.wait(poll_interval)
+
+    return status
+
+
+def _read_wing_yplus_stats(
+    case_dir: str | Path,
+) -> tuple[float | None, float | None, float | None]:
+    """Return wing_surface y+ (average, maximum, minimum) from the latest data."""
+    root = Path(case_dir)
+
+    post_processing_root = root / "postProcessing" / "yPlus"
+    time_dirs = []
+    if post_processing_root.is_dir():
+        for time_dir in post_processing_root.iterdir():
+            if not time_dir.is_dir():
+                continue
+            try:
+                numeric_time = float(time_dir.name)
+            except ValueError:
+                continue
+            time_dirs.append((numeric_time, time_dir))
+
+    dat_file = None
+    for _, time_dir in sorted(time_dirs, key=lambda item: item[0], reverse=True):
+        candidate = time_dir / "yPlus.dat"
+        if candidate.is_file():
+            dat_file = candidate
+            break
+
+    if dat_file is not None:
+        try:
+            lines = dat_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+
+        if lines:
+            wing_rows = []
+            for line in lines:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                parts = stripped.split()
+                if len(parts) < 5:
+                    continue
+                try:
+                    time_value = float(parts[0])
+                    yplus_min = float(parts[2])
+                    yplus_max = float(parts[3])
+                    yplus_average = float(parts[4])
+                except (IndexError, ValueError):
+                    continue
+                if parts[1] == "wing_surface" and all(
+                    math.isfinite(value)
+                    for value in (time_value, yplus_min, yplus_max, yplus_average)
+                ):
+                    wing_rows.append(
+                        (time_value, yplus_average, yplus_max, yplus_min)
+                    )
+
+            if wing_rows:
+                _, yplus_average, yplus_max, yplus_min = max(
+                    enumerate(wing_rows),
+                    key=lambda item: (item[1][0], item[0]),
+                )[1]
+                return yplus_average, yplus_max, yplus_min
+
+    number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+    for log_path in (root / "log.solve", root / "log.foamRun"):
+        if not log_path.is_file():
+            continue
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+
+        complete_line = None
+        for line in text.splitlines():
+            lower = line.lower()
+            if "wing_surface" not in lower or ("y+" not in lower and "yplus" not in lower):
+                continue
+            mean_match = re.search(
+                rf"(?i)(?:mean|average)\s*(?:[:=]\s*)?({number})",
+                line,
+            )
+            max_match = re.search(
+                rf"(?i)max(?:imum)?\s*(?:[:=]\s*)?({number})",
+                line,
+            )
+            min_match = re.search(
+                rf"(?i)min(?:imum)?\s*(?:[:=]\s*)?({number})",
+                line,
+            )
+            if mean_match and max_match and min_match:
+                values = tuple(
+                    float(match.group(1))
+                    for match in (mean_match, max_match, min_match)
+                )
+                if all(math.isfinite(value) for value in values):
+                    complete_line = (values[0], values[1], values[2])
+
+        if complete_line is not None:
+            return complete_line
+
+    logger.warning(
+        "Could not extract wing_surface y+ statistics from yPlus.dat or solver logs: %s",
+        root,
+    )
+    return None, None, None
+
 
 class OpenFOAMRunner:
     """
@@ -614,7 +1159,9 @@ class OpenFOAMRunner:
 
     def __init__(self, base_work_dir, stl_info=None, velocity_mag=20.0, ref_area=0.3,
                  ref_length=0.4, n_cores=4, execution_mode="local",
-                 cluster_config=None, mesh_config: MeshConfig = None, stl_path=None):
+                 cluster_config=None, mesh_config: MeshConfig = None, stl_path=None,
+                 mean_chord: float | None = None, kinematic_viscosity: float = 1.5e-05,
+                 compute_profile: ComputeProfile | None = None):
         self.base_work_dir = base_work_dir
         self.stl_path = stl_info if stl_info is not None else stl_path  # can be string or dict with 'surface'/'root'/'addLayers'
         self.velocity_mag = velocity_mag
@@ -622,6 +1169,17 @@ class OpenFOAMRunner:
         self.ref_length = ref_length
         self.n_cores = n_cores
         self.execution_mode = execution_mode
+        self.mean_chord = mean_chord
+        self.kinematic_viscosity = kinematic_viscosity
+        if isinstance(compute_profile, str):
+            selected_profile = get_compute_profile(explicit_profile=compute_profile)
+        else:
+            selected_profile = compute_profile or get_compute_profile()
+        validate_compute_profile(execution_mode, selected_profile)
+        self.compute_profile = CLUSTER_PROFILE if execution_mode == "cluster" else selected_profile
+        if self.execution_mode != "cluster" and self.compute_profile.n_cores is not None:
+            self.n_cores = int(self.compute_profile.n_cores)
+        self.profile_wall_report = None
         self.mesh_config = copy.deepcopy(mesh_config) if mesh_config else MeshConfig()
         self.last_mesh_quality: dict = {}
         self.last_castellated_cell_count: int = 0
@@ -647,7 +1205,25 @@ class OpenFOAMRunner:
         remote_base_dir: str | None = None,
     ) -> dict:
         """Validate the single generated mesh without submitting a retry mesh job."""
-        quality = parse_mesh_quality(base_dir, self.mesh_config)
+        local_execution = remote_base_dir is None
+        quality = parse_mesh_quality(
+            base_dir,
+            self.mesh_config,
+            local_execution=local_execution,
+        )
+        if remote_base_dir is None:
+            try:
+                validate_post_mesh(base_dir)
+            except (MeshPostValidationError, OSError) as exc:
+                quality["valid"] = False
+                quality["mesh_valid"] = False
+                quality["mesh_quality_flag"] = "failed"
+                quality["reason"] = str(exc)
+                quality["retries_used"] = 0
+                if self.last_castellated_cell_count:
+                    quality["castellated_cells"] = self.last_castellated_cell_count
+                self.last_mesh_quality = quality
+                return quality
         quality["retries_used"] = 0
         if self.last_castellated_cell_count:
             quality["castellated_cells"] = self.last_castellated_cell_count
@@ -720,6 +1296,74 @@ class OpenFOAMRunner:
         print("CRITICAL: Cannot connect to cluster via SSH.")
         return False
 
+    def _fallback_mean_chord(self) -> float:
+        surface = _resolve_stl_surface(self.stl_path)
+        if not surface:
+            return 0.4
+        try:
+            import trimesh
+
+            mesh = trimesh.load_mesh(surface, process=False)
+            bounds = mesh.bounds
+            chord = float(bounds[1][0] - bounds[0][0])
+            if chord > 0:
+                return chord
+        except Exception:
+            pass
+        return 0.4
+
+    def _apply_profile_to_mesh_config(self, cfg: MeshConfig) -> MeshConfig:
+        if self.execution_mode == "cluster" or not self.compute_profile.is_local:
+            return cfg
+
+        mean_chord = self.mean_chord
+        if mean_chord is None or not math.isfinite(float(mean_chord)) or float(mean_chord) <= 0:
+            mean_chord = self._fallback_mean_chord()
+        mean_chord = float(mean_chord)
+
+        report = compute_wall_layer(
+            freestream_velocity=self.velocity_mag,
+            mean_chord=mean_chord,
+            kinematic_viscosity=self.kinematic_viscosity,
+            y_plus_target=float(self.compute_profile.y_plus_target),
+            n_surface_layers=int(self.compute_profile.n_surface_layers),
+            expansion_ratio=float(self.compute_profile.expansion_ratio),
+        )
+        self.profile_wall_report = report
+        logger.info(
+            "Compute profile %s wall layer: Re=%.3g, mean_chord=%.6g m, "
+            "y+=%.1f, y=%.6g m, first_cell=%.6g m, total_stack=%.6g m "
+            "(level-6 surface cell=0.00625 m)",
+            self.compute_profile.name,
+            report.re,
+            report.mean_chord,
+            report.y_plus_target,
+            report.y,
+            report.first_layer_thickness,
+            report.total_layer_thickness,
+        )
+        if report.total_layer_thickness > 0.00625:
+            logger.warning(
+                "Local boundary-layer stack %.6g m exceeds the level-6 wing surface "
+                "cell size 0.00625 m",
+                report.total_layer_thickness,
+            )
+
+        cfg.max_final_cells = int(self.compute_profile.target_cells)
+        cfg.hard_max_final_cells = int(self.compute_profile.hard_max_cells)
+        cfg.n_surface_layers = int(self.compute_profile.n_surface_layers)
+        cfg.expansion_ratio = float(self.compute_profile.expansion_ratio)
+        cfg.auto_layer_stack = False
+        cfg.allow_layer_count_reduction = False
+        cfg.first_layer_thickness = float(report.first_layer_thickness)
+        cfg.final_layer_thickness = float(
+            report.first_layer_thickness
+            * (cfg.expansion_ratio ** max(cfg.n_surface_layers - 1, 0))
+        )
+        cfg.min_thickness = float(report.first_layer_thickness * 0.1)
+        cfg.revalidate()
+        return cfg
+
     def ensure_mesh(self, geometry, cfg: MeshConfig) -> dict:
         """Create or reuse one validated master mesh for this geometry and MeshConfig.
 
@@ -733,11 +1377,13 @@ class OpenFOAMRunner:
                 Path(self.base_work_dir).parent / "mesh_estimate_history.json"
             )
         base.estimate_correction_factor = load_estimate_correction_factor(base)
+        base = self._apply_profile_to_mesh_config(base)
 
         # The correction factor drifts as history grows; reuse the config chosen for this
         # geometry so later AoA calls hit the master mesh instead of re-selecting.
         memo = self._mesh_config_memo
-        memo_key = compute_mesh_cache_key(geometry, cfg)
+        profile_token = self.compute_profile.mesh_cache_token
+        memo_key = compute_mesh_cache_key(geometry, base, profile_token=profile_token)
         selected = memo.get(memo_key) or choose_mesh_config(geometry, base)
         remeshed = False
         total_mesh_jobs = 0
@@ -800,7 +1446,11 @@ class OpenFOAMRunner:
                 reduced_config.estimate_correction_factor,
             )
             selected = choose_mesh_config(geometry, reduced_config)
-            if compute_mesh_cache_key(geometry, selected) == mesh["mesh_key"]:
+            if compute_mesh_cache_key(
+                geometry,
+                selected,
+                profile_token=profile_token,
+            ) == mesh["mesh_key"]:
                 raise MeshCapError(
                     "Mesh cap exceeded and deterministic selection produced no lower-resolution "
                     "configuration; no remesh was submitted."
@@ -808,7 +1458,13 @@ class OpenFOAMRunner:
             remeshed = True
 
     def _ensure_mesh_once(self, geometry, cfg: MeshConfig) -> dict:
-        mesh_key = compute_mesh_cache_key(geometry, cfg)
+        cfg = self._apply_profile_to_mesh_config(copy.deepcopy(cfg))
+        profile_token = self.compute_profile.mesh_cache_token
+        mesh_key = compute_mesh_cache_key(
+            geometry,
+            cfg,
+            profile_token=profile_token,
+        )
         local_dir = Path(self.base_work_dir) / f"mesh_{mesh_key}"
         local_dir.mkdir(parents=True, exist_ok=True)
         remote_sweep_dir = None
@@ -826,11 +1482,37 @@ class OpenFOAMRunner:
                 summary = json.loads(summary_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 return None
+            local_quality = None
+            if self.execution_mode != "cluster":
+                try:
+                    validate_post_mesh(local_dir)
+                except (MeshPostValidationError, OSError) as exc:
+                    logger.warning("Rejecting cached mesh for key %s: %s", mesh_key, exc)
+                    return None
+                local_quality = parse_mesh_quality(
+                    str(local_dir),
+                    cfg,
+                    local_execution=True,
+                )
+                if not local_quality["valid"]:
+                    logger.warning(
+                        "Rejecting cached local mesh for key %s: %s",
+                        mesh_key,
+                        local_quality.get("reason") or "local quality gate failed",
+                    )
+                    return None
             if (
                 summary.get("mesh_key") != mesh_key
-                or not (summary.get("check_mesh_passed") or summary.get("check_mesh_minor_failure"))
+                or not (
+                    local_quality["valid"]
+                    if local_quality is not None
+                    else (summary.get("check_mesh_passed") or summary.get("check_mesh_minor_failure"))
+                )
                 or int(summary.get("n_cells", 0) or 0) <= 0
-                or not summary.get("valid")
+                or (
+                    local_quality is None
+                    and not summary.get("valid")
+                )
                 or "wing_surface" not in summary.get("patches", {})
             ):
                 return None
@@ -845,19 +1527,67 @@ class OpenFOAMRunner:
             elif not (local_dir / "constant" / "polyMesh").is_dir():
                 return None
 
-            quality = {
-                "valid": True,
-                "mesh_valid": True,
-                "mesh_quality_flag": summary.get("mesh_quality_flag", "ok"),
-                "n_cells": int(summary["n_cells"]),
-                "castellated_cells": int(summary.get("castellated_cells", 0) or 0),
-                "coverage_wing": float(summary.get("coverage_wing", 0.0) or 0.0),
-                "avg_layers_wing": float(summary.get("avg_layers_wing", 0.0) or 0.0),
-                "layer_coverage": float(summary.get("coverage_wing", 0.0) or 0.0) * 100,
-                "avg_layers": float(summary.get("avg_layers_wing", 0.0) or 0.0),
-                "reason": "",
-                "warnings": [],
-            }
+            if local_quality is not None:
+                quality = {
+                    "valid": bool(local_quality["valid"]),
+                    "mesh_valid": bool(local_quality["mesh_valid"]),
+                    "mesh_quality_flag": local_quality["mesh_quality_flag"],
+                    "n_cells": int(local_quality.get("n_cells") or summary["n_cells"]),
+                    "castellated_cells": int(summary.get("castellated_cells", 0) or 0),
+                    "coverage_wing": float(local_quality.get("coverage_wing") or 0.0),
+                    "avg_layers_wing": float(local_quality.get("avg_layers_wing") or 0.0),
+                    "layer_coverage": float(local_quality.get("layer_coverage") or 0.0),
+                    "avg_layers": float(local_quality.get("avg_layers") or 0.0),
+                    "reason": local_quality.get("reason") or "",
+                    "warnings": local_quality.get("warnings") or [],
+                    "max_non_ortho": local_quality.get("max_non_ortho"),
+                    "max_skewness": local_quality.get("max_skewness"),
+                    "severe_non_ortho_faces": local_quality.get("severe_non_ortho_faces"),
+                    "internal_faces": local_quality.get("internal_faces"),
+                    "severe_fraction": local_quality.get("severe_fraction"),
+                }
+                re_evaluated_summary = {
+                    "valid": quality["valid"],
+                    "mesh_quality_flag": quality["mesh_quality_flag"],
+                    "n_cells": quality["n_cells"],
+                    "max_non_ortho": quality["max_non_ortho"],
+                    "max_skewness": quality["max_skewness"],
+                    "severe_non_ortho_faces": quality["severe_non_ortho_faces"],
+                    "internal_faces": quality["internal_faces"],
+                    "severe_fraction": quality["severe_fraction"],
+                }
+                if any(summary.get(field) != value for field, value in re_evaluated_summary.items()):
+                    summary.update(re_evaluated_summary)
+                    summary["coverage_wing"] = quality["coverage_wing"]
+                    summary["avg_layers_wing"] = quality["avg_layers_wing"]
+                    summary["face_fraction_min_layers"] = local_quality.get("face_fraction_min_layers")
+                    temporary = summary_path.with_suffix(".json.tmp")
+                    temporary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+                    temporary.replace(summary_path)
+                    logger.info(
+                        "Refreshed stale local mesh_summary.json (key=%s, flag=%s)",
+                        mesh_key,
+                        quality["mesh_quality_flag"],
+                    )
+            else:
+                quality = {
+                    "valid": True,
+                    "mesh_valid": True,
+                    "mesh_quality_flag": summary.get("mesh_quality_flag", "ok"),
+                    "n_cells": int(summary["n_cells"]),
+                    "castellated_cells": int(summary.get("castellated_cells", 0) or 0),
+                    "coverage_wing": float(summary.get("coverage_wing", 0.0) or 0.0),
+                    "avg_layers_wing": float(summary.get("avg_layers_wing", 0.0) or 0.0),
+                    "layer_coverage": float(summary.get("coverage_wing", 0.0) or 0.0) * 100,
+                    "avg_layers": float(summary.get("avg_layers_wing", 0.0) or 0.0),
+                    "reason": "",
+                    "warnings": [],
+                    "max_non_ortho": summary.get("max_non_ortho"),
+                    "max_skewness": summary.get("max_skewness"),
+                    "severe_non_ortho_faces": summary.get("severe_non_ortho_faces"),
+                    "internal_faces": summary.get("internal_faces"),
+                    "severe_fraction": summary.get("severe_fraction"),
+                }
             saved_seconds = float(summary.get("mesh_time_s", 0.0) or 0.0)
             logger.info(
                 "Mesh cache HIT (key=%s); mesh_jobs=0, final_cells=%s/%s, "
@@ -901,6 +1631,17 @@ class OpenFOAMRunner:
             local_dir.mkdir(parents=True)
 
             estimate = estimate_mesh_cells(geometry, cfg)
+            if (
+                self.execution_mode != "cluster"
+                and self.compute_profile.is_local
+                and int(estimate["final"]) > int(self.compute_profile.hard_max_cells)
+            ):
+                raise MeshCapError(
+                    f"{self.compute_profile.name} mesh estimate {int(estimate['final']):,} "
+                    f"exceeds hard maximum {int(self.compute_profile.hard_max_cells):,} "
+                    f"(target={int(self.compute_profile.target_cells):,}); "
+                    "sweep stopped before meshing."
+                )
             surface_stl = _resolve_stl_surface(geometry)
             root_stl = geometry.get("root") if isinstance(geometry, dict) else None
             generator_geometry = {
@@ -973,6 +1714,11 @@ class OpenFOAMRunner:
                 "coverage_wing": quality.get("coverage_wing", 0.0),
                 "avg_layers_wing": quality.get("avg_layers_wing", 0.0),
                 "face_fraction_min_layers": quality.get("face_fraction_min_layers"),
+                "max_non_ortho": quality.get("max_non_ortho"),
+                "max_skewness": quality.get("max_skewness"),
+                "severe_non_ortho_faces": quality.get("severe_non_ortho_faces"),
+                "internal_faces": quality.get("internal_faces"),
+                "severe_fraction": quality.get("severe_fraction"),
             })
             temporary = local_dir / "mesh_summary.json.tmp"
             temporary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -1005,9 +1751,19 @@ class OpenFOAMRunner:
                     "mesh_config": cfg,
                 }
             if not (summary.get("check_mesh_passed") or summary.get("check_mesh_minor_failure")):
+                if self.execution_mode == "cluster":
+                    raise RuntimeError(
+                        f"Mesh checkMesh failed or mesh_summary.json is invalid for key {mesh_key}; "
+                        "sweep stopped without remeshing."
+                    )
                 raise RuntimeError(
-                    f"Mesh checkMesh failed or mesh_summary.json is invalid for key {mesh_key}; "
-                    "sweep stopped without remeshing."
+                    f"Local mesh checkMesh failed for key {mesh_key}: "
+                    f"max_non_ortho={quality.get('max_non_ortho') if quality.get('max_non_ortho') is not None else 'missing'}, "
+                    f"max_skewness={quality.get('max_skewness') if quality.get('max_skewness') is not None else 'missing'}, "
+                    f"severe_non_ortho_faces={quality.get('severe_non_ortho_faces') if quality.get('severe_non_ortho_faces') is not None else 'missing'}, "
+                    f"internal_faces={quality.get('internal_faces') if quality.get('internal_faces') is not None else 'missing'}, "
+                    f"severe_fraction={quality.get('severe_fraction') if quality.get('severe_fraction') is not None else 'missing'}; "
+                    f"reason={quality.get('reason')}; sweep stopped without remeshing."
                 )
             if not quality["valid"]:
                 raise RuntimeError(
@@ -1059,6 +1815,7 @@ class OpenFOAMRunner:
             ref_area=ref_area or self.ref_area,
             ref_length=ref_length or self.ref_length,
             n_cores=self.n_cores,
+            compute_profile=self.compute_profile,
         )
         return case_name, case_dir
 
@@ -1111,7 +1868,12 @@ class OpenFOAMRunner:
                 if not cluster.download_dir(remote_pp, local_pp):
                     results[aoa] = None
                     continue
-                coeffs = Extractor(case_dir).get_force_coeffs()
+                try:
+                    coeffs = Extractor(case_dir).get_force_coeffs()
+                except ZeroForceCoeffsError as exc:
+                    logger.warning("AoA %s rejected: %s", aoa, exc)
+                    results[aoa] = None
+                    continue
                 if not coeffs:
                     results[aoa] = None
                     continue
@@ -1191,6 +1953,7 @@ class OpenFOAMRunner:
             solver_settings=solver_settings,
             ref_area=ref_area,
             ref_length=ref_length,
+            n_cells=quality.get("n_cells"),
         )
 
     # ── Local (WSL) Execution ────────────────────────────────────────────
@@ -1212,15 +1975,16 @@ class OpenFOAMRunner:
         )
 
     def _run_solve_cases_local(self, aoa_list, mesh_flag, base_dir, mesh_settings,
-                               solver_settings, ref_area, ref_length):
+                               solver_settings, ref_area, ref_length,
+                               n_cells: int | None = None):
         # 2. Loop through AoA cases
         results = {}
-        print(f"\n--- Step 2: Running {len(aoa_list)} AoA Cases ---")
+        _safe_print_summary(f"\n--- Step 2: Running {len(aoa_list)} AoA Cases ---")
         for aoa in aoa_list:
             case_name = f"case_aoa_{aoa}"
             case_dir = os.path.join(self.base_work_dir, case_name)
 
-            print(f"  > Setting up and solving {case_name}...")
+            _safe_print_summary(f"  > Setting up and solving {case_name}...")
 
             generator = CaseGenerator(base_dir, case_dir)
             generator.generate_case(
@@ -1230,25 +1994,134 @@ class OpenFOAMRunner:
                 solver_settings=solver_settings,
                 ref_area=ref_area or self.ref_area,
                 ref_length=ref_length or self.ref_length,
-                n_cores=self.n_cores
+                n_cores=self.n_cores,
+                compute_profile=self.compute_profile,
             )
 
-            if self._execute_bash_script(case_dir, "Allrun"):
+            wall_time_s = None
+            if self.compute_profile.is_local:
+                started_solve = time.perf_counter()
+                success, convergence = self._execute_monitored_bash_script(case_dir, "Allrun")
+                wall_time_s = time.perf_counter() - started_solve
+            else:
+                success = self._execute_bash_script(case_dir, "Allrun")
+                convergence = None
+
+            if success:
                 extractor = Extractor(case_dir)
-                coeffs = extractor.get_force_coeffs()
-                if coeffs:
+                try:
+                    coeffs = extractor.get_force_coeffs()
+                except ZeroForceCoeffsError as exc:
+                    _safe_print_summary(f"  Simulation rejected: {exc}")
+                    results[aoa] = None
+                    continue
+                if coeffs or (convergence and convergence.get("ld_mean") is not None):
+                    if convergence is not None:
+                        times, cds, cls = _parse_force_coefficients(case_dir)
+                        cl = float(cls[-1]) if cls else float(coeffs.get("Cl", 0.0)) if coeffs else 0.0
+                        cd = float(cds[-1]) if cds else float(coeffs.get("Cd", 1e-9)) if coeffs else 1e-9
+                        cm = float(coeffs.get("Cm", 0.0)) if coeffs else 0.0
+                        iterations_last_time = (
+                            int(round(float(times[-1])))
+                            if times
+                            else int(convergence["iterations"])
+                        )
+                        yplus_mean, yplus_max, yplus_min = _read_wing_yplus_stats(case_dir)
+                        mean_chord = (
+                            float(self.mean_chord)
+                            if self.mean_chord is not None
+                            else (self.profile_wall_report.mean_chord if self.profile_wall_report else 0.4)
+                        )
+                        re = (
+                            float(self.velocity_mag * mean_chord / self.kinematic_viscosity)
+                            if mean_chord > 0
+                            else None
+                        )
+                        results[aoa] = {
+                            "cl": cl,
+                            "cd": cd,
+                            "cm": cm,
+                            "converged": bool(convergence["converged"]),
+                            "stop_reason": convergence.get("stop_reason", "error"),
+                            "iterations": iterations_last_time,
+                            "spread": convergence["spread"],
+                            "ld": convergence["ld_mean"],
+                            "ld_last": convergence.get("ld_last"),
+                            "convergence_mean_shift_limit": self.compute_profile.convergence_mean_shift_limit,
+                            "convergence_range_cap": self.compute_profile.convergence_range_cap,
+                            "convergence_hold_rows": self.compute_profile.convergence_hold_rows,
+                            "convergence_window": self.compute_profile.convergence_window,
+                            "shift": convergence.get("shift"),
+                            "range": convergence.get("range"),
+                            "final_shift": convergence.get("shift"),
+                            "final_range": convergence.get("range"),
+                            "hold_count": convergence.get("hold_count", 0),
+                            "wall_time_s": wall_time_s,
+                            "profile": self.compute_profile.name,
+                            "data_version": self.compute_profile.data_version,
+                            "debug": bool(self.compute_profile.debug),
+                            "n_cells": int(n_cells or 0) if n_cells is not None else None,
+                            "reynolds": re,
+                            "mean_chord": mean_chord,
+                            "yplus_mean": yplus_mean,
+                            "yplus_max": yplus_max,
+                            "yplus_min": yplus_min,
+                            "mesh_quality_flag": mesh_flag,
+                        }
+                    else:
+                        cl = float(coeffs.get("Cl", coeffs.get("cl", coeffs.get("CL", 0.0))))
+                        cd = float(coeffs.get("Cd", coeffs.get("cd", coeffs.get("CD", 0.0))))
+                        cm = float(coeffs.get("Cm", coeffs.get("cm", coeffs.get("CM", 0.0))))
+                        results[aoa] = {
+                            "cl": cl,
+                            "cd": cd,
+                            "cm": cm,
+                            "converged": bool(coeffs.get("IsConverged", False)),
+                            "mesh_quality_flag": mesh_flag,
+                        }
+                else:
+                    results[aoa] = None
+            else:
+                _safe_print_summary(f"Simulation failed for AoA {aoa}")
+                if self.compute_profile.is_local and convergence is not None:
+                    times, cds, cls = _parse_force_coefficients(case_dir)
+                    iterations_last_time = (
+                        int(round(float(times[-1])))
+                        if times
+                        else int(convergence.get("iterations", 0))
+                    )
+                    yplus_mean, yplus_max, yplus_min = _read_wing_yplus_stats(case_dir)
                     results[aoa] = {
-                        "cl": float(coeffs.get("Cl", coeffs.get("cl", coeffs.get("CL", 0.0)))),
-                        "cd": float(coeffs.get("Cd", coeffs.get("cd", coeffs.get("CD", 0.0)))),
-                        "cm": float(coeffs.get("Cm", coeffs.get("cm", coeffs.get("CM", 0.0)))),
-                        "converged": bool(coeffs.get("IsConverged", False)),
+                        "cl": float(cls[-1]) if cls else None,
+                        "cd": float(cds[-1]) if cds else None,
+                        "cm": None,
+                        "converged": False,
+                        "stop_reason": convergence.get("stop_reason", "error"),
+                        "iterations": iterations_last_time,
+                        "spread": convergence.get("spread"),
+                        "ld": convergence.get("ld_mean"),
+                        "ld_last": convergence.get("ld_last"),
+                        "convergence_mean_shift_limit": self.compute_profile.convergence_mean_shift_limit,
+                        "convergence_range_cap": self.compute_profile.convergence_range_cap,
+                        "convergence_hold_rows": self.compute_profile.convergence_hold_rows,
+                        "convergence_window": self.compute_profile.convergence_window,
+                        "shift": convergence.get("shift"),
+                        "range": convergence.get("range"),
+                        "final_shift": convergence.get("shift"),
+                        "final_range": convergence.get("range"),
+                        "hold_count": convergence.get("hold_count", 0),
+                        "wall_time_s": wall_time_s,
+                        "profile": self.compute_profile.name,
+                        "data_version": self.compute_profile.data_version,
+                        "debug": bool(self.compute_profile.debug),
+                        "n_cells": int(n_cells or 0) if n_cells is not None else None,
+                        "yplus_mean": yplus_mean,
+                        "yplus_max": yplus_max,
+                        "yplus_min": yplus_min,
                         "mesh_quality_flag": mesh_flag,
                     }
                 else:
                     results[aoa] = None
-            else:
-                print(f"Simulation failed for AoA {aoa}")
-                results[aoa] = None
 
         return results
 
@@ -1304,6 +2177,7 @@ class OpenFOAMRunner:
                 ref_area=ref_area or self.ref_area,
                 ref_length=ref_length or self.ref_length,
                 n_cores=cfg.n_cores,
+                compute_profile=self.compute_profile,
             )
 
             try:
@@ -1340,6 +2214,21 @@ cl_index = indices.get('cl', 2)
 data = [line for line in lines if not line.startswith('#')]
 if not data:
     raise SystemExit('No forceCoeffs values found')
+history_cl = []
+history_cd = []
+for line in data:
+    row = line.replace('(', ' ').replace(')', ' ').split()
+    if len(row) > max(cl_index, cd_index):
+        try:
+            history_cl.append(float(row[cl_index]))
+            history_cd.append(float(row[cd_index]))
+        except (TypeError, ValueError):
+            pass
+if len(history_cl) >= 20 and len(history_cd) >= 20:
+    cl_tail = history_cl[-20:]
+    cd_tail = history_cd[-20:]
+    if all(value == 0.0 for value in cl_tail) and all(value == 0.0 for value in cd_tail):
+        raise SystemExit('ForceCoeffs guard failed: Cl and Cd are exactly 0.0 for the last 20 recorded iterations')
 parts = data[-1].replace('(', ' ').replace(')', ' ').split()
 tail = data[-100:]
 cl_values = []
@@ -1417,6 +2306,147 @@ print(json.dumps({'cl': float(parts[cl_index]), 'cd': float(parts[cd_index]), 'c
             print(f"EXCEPTION during {script_name} in {working_dir}: {e}")
             return False
 
+    def _execute_monitored_bash_script(self, working_dir, script_name):
+        """Run a local solver and rewrite controlDict stopAt to writeNow once L/D is stable."""
+        cmd = ["wsl", "bash", script_name]
+        case_path = Path(working_dir)
+        solver_log_path = case_path / "log.solve"
+        summary_queue, summary_thread = _start_console_summary_printer()
+        stop_event = threading.Event()
+        monitor_status: dict = {}
+
+        try:
+            solver_log_handle = solver_log_path.open("w", encoding="utf-8")
+        except OSError as exc:
+            _safe_print_summary(
+                f"DEBUG: Could not open solver log {solver_log_path}: {exc}"
+            )
+            summary_queue.put(None)
+            return False, {
+                "ld_mean": None,
+                "spread": None,
+                "shift": None,
+                "range": None,
+                "hold_count": 0,
+                "iterations": 0,
+                "converged": False,
+                "stop_reason": "error",
+                "monitor_error": str(exc),
+            }
+
+        process = None
+        try:
+            process = subprocess.Popen(
+                cmd,
+                cwd=working_dir,
+                stdout=solver_log_handle,
+                stderr=subprocess.STDOUT,
+            )
+        except Exception as exc:
+            solver_log_handle.close()
+            _safe_print_summary(f"DEBUG: Could not start {script_name}: {exc}")
+            summary_queue.put(None)
+            return False, {
+                "ld_mean": None,
+                "spread": None,
+                "shift": None,
+                "range": None,
+                "hold_count": 0,
+                "iterations": 0,
+                "converged": False,
+                "stop_reason": "error",
+                "monitor_error": str(exc),
+            }
+
+        def monitor_target() -> None:
+            monitor_status.update(
+                _run_ld_monitor_loop(
+                    case_path,
+                    self.compute_profile,
+                    process,
+                    stop_event,
+                    summary_queue=summary_queue,
+                    poll_interval=0.25,
+                )
+            )
+
+        monitor_thread = threading.Thread(
+            target=monitor_target,
+            name="openfoam-local-lD-monitor",
+            daemon=True,
+        )
+        monitor_thread.start()
+
+        try:
+            returncode = process.wait()
+        finally:
+            solver_log_handle.close()
+
+        try:
+            history = _ld_history(case_path)
+            times, _, _ = _parse_force_coefficients(case_path)
+            last_time = times[-1] if times else "unknown"
+            with (case_path / "monitor.log").open("a", encoding="utf-8") as monitor_handle:
+                monitor_handle.write(
+                    f"iteration={len(history)} last_time={last_time} "
+                    f"decision=solver-exited exit_code={returncode}\n"
+                )
+                monitor_handle.flush()
+        except Exception as exc:
+            try:
+                with (case_path / "monitor.log").open("a", encoding="utf-8") as monitor_handle:
+                    monitor_handle.write(
+                        f"decision=error error={repr(exc)}\n"
+                    )
+                    monitor_handle.flush()
+            except Exception:
+                pass
+
+        monitor_thread.join(timeout=2.0)
+        if monitor_thread.is_alive():
+            stop_event.set()
+            monitor_thread.join(timeout=2.0)
+
+        summary_queue.put(None)
+        summary_thread.join(timeout=1.0)
+
+        history = _ld_history(case_path)
+        iterations = len(history)
+        status = dict(monitor_status)
+        if not status:
+            snapshot = evaluate_ld_convergence(
+                history,
+                self.compute_profile,
+                hard_cap_hit=iterations >= self.compute_profile.hard_iteration_cap,
+            )
+            status.update(snapshot)
+
+        if not status.get("stop_reason"):
+            if returncode != 0:
+                status["converged"] = False
+                status["stop_reason"] = "error"
+                status["monitor_error"] = f"solver exit code={returncode}"
+            elif iterations >= self.compute_profile.hard_iteration_cap:
+                status["converged"] = False
+                status["stop_reason"] = "cap"
+            else:
+                status["converged"] = False
+                status["stop_reason"] = "error"
+                status["monitor_error"] = "solver ended before convergence or hard cap"
+
+        if status["stop_reason"] == "converged":
+            status["converged"] = True
+        elif status["stop_reason"] == "cap":
+            status["converged"] = False
+        elif status["stop_reason"] == "error":
+            status["converged"] = False
+
+        _safe_print_summary(
+            f"DEBUG: Monitored script '{script_name}' in {working_dir} "
+            f"finished with EXIT CODE {returncode}; stop_reason={status['stop_reason']}"
+        )
+        return returncode == 0, status
+
     def _run_simulation(self, case_dir, wsl_env=True):
         """
         Runs the OpenFOAM commands.
@@ -1451,7 +2481,7 @@ echo "Running foamRun solver in parallel ({self.n_cores} cores)..."
 mpirun -np {self.n_cores} foamRun -parallel | tee log.foamRun
 
 echo "Reconstructing mesh and solution..."
-reconstructParMesh -constant -mergeTol 1e-06 | tee log.reconstructParMesh
+reconstructPar -constant | tee log.reconstructParMesh
 reconstructPar -latestTime | tee log.reconstructPar
 """
         else:

@@ -1,0 +1,202 @@
+{
+  "n_low": 10,
+  "n_iter": 3,
+  "hf_budget": 50,
+  "n_hf_init": 8,
+  "hf_init_seed": 2024,
+  "xi_start": 0.15,
+  "xi_end": 0.01,
+  "freestream_velocity": 30.0,
+  "target_area": 0.3,
+  "mean_chord": 0.2,
+  "y_plus_target": 1.0,
+  "design_bounds": {
+    "semi_span": {
+      "min": 0.5751086853804244,
+      "max": 1.05
+    },
+    "taper_ratio": {
+      "min": 0.35,
+      "max": 0.6
+    },
+    "twist_tip": {
+      "min": -6.0,
+      "max": -2.0
+    },
+    "sweep_LE": {
+      "min": -10.0,
+      "max": 15.0
+    },
+    "root_tc": {
+      "min": 0.1,
+      "max": 0.18
+    },
+    "root_max_camber": {
+      "min": 0.0,
+      "max": 0.05
+    },
+    "root_camber_pos": {
+      "min": 0.3,
+      "max": 0.6
+    },
+    "tip_tc": {
+      "min": 0.08,
+      "max": 0.14
+    },
+    "tip_max_camber": {
+      "min": 0.0,
+      "max": 0.05
+    }
+  },
+  "naca_profiles": {
+    "root": "2312",
+    "tip": "1310"
+  },
+  "te_thickness_coefficient": -0.1015,
+  "use_synthetic": false,
+  "execution_mode": "local",
+  "ssh_auth_mode": "SSH Key",
+  "cluster_hostname": "hpc-core.um.si",
+  "cluster_username": "adum",
+  "cluster_remote_base": "/home/adum/openfoam_test",
+  "cluster_solver_cmd": "foamRun",
+  "cluster_node_list": "hpc-core-15",
+  "ssh_key_path": "",
+  "ssh_password": "",
+  "avl_path": "C:\\Users\\Uporabnik\\Downloads\\avl352.exe",
+  "xfoil_path": "C:\\Users\\Uporabnik\\Downloads\\XFOIL6.99\\xfoil.exe",
+  "of_work_dir": "C:\\Users\\Uporabnik\\Documents\\Nik_MAG\\results\\of_runs",
+  "n_cores": 6,
+  "of_end_time": 500,
+  "mesh": {
+    "background_cell_size": 0.4,
+    "background_x": 188,
+    "background_y": 50,
+    "background_z": 100,
+    "block_grading": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "surface_level_min": 4,
+    "surface_level_max": 6,
+    "feature_level": 6,
+    "wing_root_level_min": 3,
+    "wing_root_level_max": 5,
+    "refinement_box_level": 2,
+    "wake_level": 3,
+    "resolve_feature_angle": 30.0,
+    "n_smooth_patch": 5,
+    "snap_tolerance": 2.0,
+    "n_solve_iter": 100,
+    "n_feature_snap_iter": 15,
+    "implicit_feature_snap": true,
+    "max_near_wall_ratio": 100.0,
+    "max_near_wall_ratio_cap": 150.0,
+    "max_local_cells": 10000000,
+    "max_global_cells": 30000000,
+    "n_cells_between_levels": 4,
+    "max_final_cells": 6000000,
+    "cell_cap_tolerance": 1000000,
+    "castellated_target_fraction": 0.78,
+    "max_mesh_attempts": 1,
+    "allow_remesh_on_cap_exceeded": true,
+    "hard_max_final_cells": null,
+    "estimate_correction_factor": 1.17,
+    "estimate_history_window": 5,
+    "estimate_history_path": null,
+    "estimated_avg_layer_fraction": 0.75,
+    "add_layers": true,
+    "auto_layer_stack": true,
+    "layer_target_fraction": 1.0,
+    "layer_expansion_bounds": [
+      1.1,
+      1.25
+    ],
+    "max_surface_layers": 40,
+    "n_surface_layers": 20,
+    "expansion_ratio": 1.12,
+    "first_layer_thickness": 9.442242314042121e-06,
+    "final_layer_thickness": 8.132378287408305e-05,
+    "min_thickness": 9.442242314042122e-07,
+    "relative_sizes": false,
+    "feature_angle": 180.0,
+    "feature_included_angle": null,
+    "slip_feature_angle": 30.0,
+    "n_grow": 0,
+    "n_buffer_cells_no_extrude": 0,
+    "n_relax_iter": 100,
+    "n_layer_iter": 150,
+    "n_relaxed_iter": 5,
+    "n_relaxed_iter_layers": 20,
+    "n_smooth_surface_normals": 20,
+    "n_smooth_normals": 3,
+    "n_smooth_thickness": 20,
+    "max_face_thickness_ratio": 0.7,
+    "max_thick_to_medial_ratio": 0.5,
+    "min_tet_quality": -1e+30,
+    "min_determinant": 1e-06,
+    "shell_distance_scale": 1.0,
+    "min_medial_axis_angle": 90.0,
+    "tip_thickness_limit_fraction": 0.5,
+    "max_total_layer_thickness": null,
+    "max_mesh_retries": 2,
+    "wing_surface_min_coverage": 0.95,
+    "wing_surface_accept_coverage": 0.8,
+    "wing_surface_min_avg_layer_fraction": 0.75,
+    "wing_root_min_coverage": 0.8,
+    "wing_root_min_avg_layer_fraction": 0.5,
+    "inflation_history_path": null,
+    "inflation_history_window": 20,
+    "layer_inflation_default": 3.0,
+    "rung_max_face_thickness_ratio": [
+      0.5,
+      0.7,
+      0.9
+    ],
+    "rung_feature_angle": [
+      150.0,
+      180.0,
+      180.0
+    ],
+    "rung_max_thick_to_medial_ratio": [
+      0.3,
+      0.4,
+      0.5
+    ],
+    "rung_n_relax_iter": [
+      50,
+      60,
+      70
+    ],
+    "rung_n_layer_iter": [
+      50,
+      80,
+      100
+    ],
+    "rung_min_thickness_factor": [
+      1.0,
+      0.5,
+      0.25
+    ],
+    "allow_layer_count_reduction": false,
+    "layer_profile": "fixed_first_layer",
+    "expansion_ratio_cap": 1.3,
+    "min_layers_required": 10,
+    "min_face_fraction_with_min_layers": 0.9,
+    "write_layer_fields": true,
+    "accept_best_mesh_on_exhaustion": true,
+    "max_probe_iters": 4,
+    "first_layer_p90_max_factor": 3.0,
+    "first_layer_p99_max_factor": 5.0,
+    "max_non_ortho": 90,
+    "max_boundary_skewness": 20,
+    "download_mesh_on_accept": false,
+    "location_in_mesh": "(-1.0 0.5 0.0)",
+    "y_plus_target": 1.0
+  },
+  "mesh_config_version": 6,
+  "checkpoint_path": "",
+  "job_status": "failed",
+  "campaign_id": "mf_optim_20261215_223013_47f5af4e"
+}

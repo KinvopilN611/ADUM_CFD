@@ -3,7 +3,7 @@ import os
 import inspect
 
 # Add VSP path
-sys.path.append(r"C:\Users\Uporabnik\Downloads\OpenVSP-3.47.0-win64\python")
+sys.path.append(r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\python")
 try:
     import openvsp as vsp
     print("OpenVSP loaded successfully")

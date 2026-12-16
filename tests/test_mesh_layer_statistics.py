@@ -5,7 +5,15 @@ from pathlib import Path
 
 from modules.openfoam_runner.case_generator import MeshConfig, MeshGenerator
 from modules.openfoam_runner import runner as runner_module
-from modules.openfoam_runner.runner import OpenFOAMRunner, parse_layer_statistics
+from modules.openfoam_runner.runner import (
+    OpenFOAMRunner,
+    compute_mesh_cache_key,
+    parse_layer_statistics,
+)
+from modules.openfoam_runner.parse_mesh_summary import (
+    LOCAL_MAX_SEVERE_FRACTION,
+    parse_mesh_summary,
+)
 from modules.xflr5_integration.parametric_wing import NACA4Airfoil
 
 
@@ -33,6 +41,21 @@ cells: 12345
 Mesh OK.
 """
 
+REAL_CHECKMESH_LOG = """\
+Mesh stats
+    points:           1588975
+    faces:            4602039
+    internal faces:   4519128
+    cells:            1507114
+
+Mesh non-orthogonality Max: 88.9764 average: 8.26639
+   *Number of severely non-orthogonal (> 70 degrees) faces: 3478.
+    Non-orthogonality check OK.
+    Max skewness = 2.94566 OK.
+
+Mesh OK.
+"""
+
 
 def _write_sample_case(tmp_path: Path, snappy: str = SNAPPY_LOG, checkmesh: str = CHECKMESH_LOG) -> Path:
     log_path = tmp_path / "log.snappyHexMesh"
@@ -56,6 +79,224 @@ def test_parse_layer_report_from_embedded_log(tmp_path: Path) -> None:
     assert report.check_mesh_passed
     persisted = json.loads((tmp_path / "layer_report.json").read_text(encoding="utf-8"))
     assert persisted["valid"] is True
+
+
+def test_real_local_non_ortho_is_accepted_as_degraded(tmp_path: Path) -> None:
+    log_path = _write_sample_case(tmp_path, checkmesh=REAL_CHECKMESH_LOG)
+
+    report = parse_layer_statistics(str(log_path), MeshConfig(), local_execution=True)
+    summary = parse_mesh_summary(tmp_path)
+
+    expected_fraction = 3478 / 4519128
+    assert report.valid
+    assert report.degraded
+    assert report.max_non_ortho == 88.9764
+    assert report.max_skewness == 2.94566
+    assert report.severe_non_ortho_faces == 3478
+    assert report.internal_faces == 4519128
+    assert report.severe_fraction == expected_fraction
+    assert summary["severe_non_ortho_faces"] == 3478
+    assert summary["internal_faces"] == 4519128
+    assert summary["severe_fraction"] == expected_fraction
+    assert summary["check_mesh_passed"]
+
+
+def test_local_non_ortho_90_5_is_hard_failure(tmp_path: Path) -> None:
+    checkmesh = REAL_CHECKMESH_LOG.replace("88.9764", "90.5")
+    log_path = _write_sample_case(tmp_path, checkmesh=checkmesh)
+
+    report = parse_layer_statistics(str(log_path), MeshConfig(), local_execution=True)
+
+    assert not report.valid
+    assert not report.degraded
+    assert any("90.5" in reason and "hard-fail limit 90" in reason for reason in report.reasons)
+
+
+def test_local_degraded_gate_rejects_missing_severe_count(tmp_path: Path) -> None:
+    checkmesh = REAL_CHECKMESH_LOG.replace(
+        "   *Number of severely non-orthogonal (> 70 degrees) faces: 3478.\n",
+        "",
+    )
+    log_path = _write_sample_case(tmp_path, checkmesh=checkmesh)
+
+    report = parse_layer_statistics(str(log_path), MeshConfig(), local_execution=True)
+
+    assert not report.valid
+    assert report.severe_non_ortho_faces is None
+    assert report.internal_faces == 4519128
+    assert report.severe_fraction is None
+    assert any("fraction unavailable" in reason for reason in report.reasons)
+
+
+def test_local_degraded_gate_rejects_severe_fraction_above_limit(tmp_path: Path) -> None:
+    checkmesh = REAL_CHECKMESH_LOG.replace("faces: 3478.", "faces: 23000.")
+    log_path = _write_sample_case(tmp_path, checkmesh=checkmesh)
+
+    report = parse_layer_statistics(str(log_path), MeshConfig(), local_execution=True)
+
+    assert not report.valid
+    assert report.severe_fraction == 23000 / 4519128
+    assert report.severe_fraction > LOCAL_MAX_SEVERE_FRACTION
+    assert any("exceeds local limit" in reason for reason in report.reasons)
+
+
+def test_local_non_ortho_65_is_normal(tmp_path: Path) -> None:
+    checkmesh = REAL_CHECKMESH_LOG.replace("88.9764", "65.0").replace(
+        "   *Number of severely non-orthogonal (> 70 degrees) faces: 3478.\n",
+        "",
+    )
+    log_path = _write_sample_case(tmp_path, checkmesh=checkmesh)
+
+    report = parse_layer_statistics(str(log_path), MeshConfig(), local_execution=True)
+
+    assert report.valid
+    assert not report.degraded
+    assert report.max_non_ortho == 65.0
+
+
+def test_local_cache_hit_rewrites_stale_failed_summary(tmp_path: Path) -> None:
+    stl_path = tmp_path / "wing.stl"
+    stl_path.write_text(
+        "solid wing_surface\n"
+        "facet normal 0 0 1\n"
+        "outer loop\n"
+        "vertex 0 0 0\n"
+        "vertex 1 0 0\n"
+        "vertex 0 1 0\n"
+        "endloop\n"
+        "endfacet\n"
+        "endsolid wing_surface\n",
+        encoding="utf-8",
+    )
+    cfg = MeshConfig()
+    key = compute_mesh_cache_key(str(stl_path), cfg)
+    base_dir = tmp_path / "run"
+    case_dir = base_dir / f"mesh_{key}"
+    poly_mesh = case_dir / "constant" / "polyMesh"
+    poly_mesh.mkdir(parents=True)
+    (poly_mesh / "boundary").write_text(
+        "wing_surface\n"
+        "{\n"
+        "    nFaces 80878;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    snappy = SNAPPY_LOG.replace("cells:12345", "cells:1507114")
+    (case_dir / "log.snappyHexMesh").write_text(snappy, encoding="utf-8")
+    (case_dir / "log.checkMesh").write_text(REAL_CHECKMESH_LOG, encoding="utf-8")
+
+    stale_summary = {
+        "mesh_key": key,
+        "n_cells": 1507114,
+        "castellated_cells": 1600000,
+        "valid": False,
+        "mesh_quality_flag": "failed",
+        "patches": {
+            "wing_surface": {
+                "faces": 1000,
+                "average_layers": 18.0,
+                "coverage_fraction": 0.96,
+            }
+        },
+        "estimated_components": {
+            "surface": 1,
+            "wake": 1,
+            "background": 1,
+            "layers": 1,
+            "final": 1507114,
+        },
+    }
+    summary_path = case_dir / "mesh_summary.json"
+    summary_path.write_text(json.dumps(stale_summary, indent=2), encoding="utf-8")
+
+    runner = OpenFOAMRunner(
+        str(base_dir),
+        stl_info=str(stl_path),
+        n_cores=1,
+        execution_mode="local",
+        mesh_config=cfg,
+    )
+
+    mesh = runner._ensure_mesh_once(str(stl_path), cfg)
+
+    assert mesh["cache_hit"] is True
+    assert mesh["quality"]["mesh_quality_flag"] == "degraded"
+    written = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert written["mesh_quality_flag"] == "degraded"
+    assert written["valid"] is True
+    assert written["severe_non_ortho_faces"] == 3478
+    assert written["internal_faces"] == 4519128
+    assert written["severe_fraction"] == 3478 / 4519128
+
+
+def test_fresh_local_summary_writes_quality_fields(tmp_path: Path, monkeypatch) -> None:
+    stl_path = tmp_path / "wing.stl"
+    stl_path.write_text(
+        "solid wing_surface\n"
+        "facet normal 0 0 1\n"
+        "outer loop\n"
+        "vertex 0 0 0\n"
+        "vertex 1 0 0\n"
+        "vertex 0 1 0\n"
+        "endloop\n"
+        "endfacet\n"
+        "endsolid wing_surface\n",
+        encoding="utf-8",
+    )
+    cfg = MeshConfig()
+    base_dir = tmp_path / "run"
+    runner = OpenFOAMRunner(
+        str(base_dir),
+        stl_info=str(stl_path),
+        n_cores=1,
+        execution_mode="local",
+        mesh_config=cfg,
+    )
+
+    monkeypatch.setattr(
+        runner_module,
+        "estimate_mesh_cells",
+        lambda geometry, mesh_config: {
+            "surface": 1,
+            "wake": 1,
+            "background": 1,
+            "layers": 1,
+            "castellated": 1600000,
+            "final": 1507114,
+        },
+    )
+    monkeypatch.setattr(runner_module.MeshGenerator, "generate", lambda *args, **kwargs: None)
+
+    def fake_execute(case_dir: str, script_name: str) -> bool:
+        case = Path(case_dir)
+        poly_mesh = case / "constant" / "polyMesh"
+        poly_mesh.mkdir(parents=True, exist_ok=True)
+        (poly_mesh / "boundary").write_text(
+            "wing_surface\n"
+            "{\n"
+            "    nFaces 80878;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (case / "log.snappyHexMesh").write_text(
+            SNAPPY_LOG.replace("cells:12345", "cells:1507114"),
+            encoding="utf-8",
+        )
+        (case / "log.checkMesh").write_text(REAL_CHECKMESH_LOG, encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(runner, "_execute_bash_script", fake_execute)
+
+    mesh = runner._ensure_mesh_once(str(stl_path), cfg)
+    summary_path = Path(mesh["local_dir"]) / "mesh_summary.json"
+    written = json.loads(summary_path.read_text(encoding="utf-8"))
+
+    assert mesh["cache_hit"] is False
+    assert mesh["quality"]["mesh_quality_flag"] == "degraded"
+    assert written["mesh_quality_flag"] == "degraded"
+    assert written["severe_non_ortho_faces"] == 3478
+    assert written["internal_faces"] == 4519128
+    assert written["severe_fraction"] == 3478 / 4519128
 
 
 def test_layer_report_rejects_low_coverage_and_checkmesh_failure(tmp_path: Path) -> None:

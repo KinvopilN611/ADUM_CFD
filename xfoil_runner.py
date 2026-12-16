@@ -16,6 +16,8 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from binary_paths import BinaryResolutionError, resolve_xfoil_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -54,6 +56,17 @@ class XFoilRunner:
             "    XFoil run: NACA%s Re=%.0f AoA[%.1f, %.1f, %.2f]",
             naca_code, reynolds, aoa_start, aoa_stop, aoa_step
         )
+        try:
+            resolved_xfoil_path = resolve_xfoil_path(self.binary_path)
+        except BinaryResolutionError as exc:
+            logger.warning(str(exc))
+            return XFoilResult(
+                polar=pd.DataFrame(columns=["AoA", "Cl", "Cd", "Cm"]),
+                cl_max=0.0,
+                aoa_stall=aoa_start,
+                stall_detected=True,
+                converged=False,
+            )
         with tempfile.TemporaryDirectory(prefix="xfoil_") as td:
             work_dir = Path(td)
             polar_path = work_dir / "polar.txt"
@@ -79,7 +92,7 @@ class XFoilRunner:
             try:
                 with open(script_path, "r", encoding="utf-8") as script_in:
                     subprocess.run(
-                        [self.binary_path],
+                        [resolved_xfoil_path],
                         stdin=script_in,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,

@@ -57,16 +57,31 @@ import pandas as pd
 from typing import Dict, List, Optional, Tuple, Any, Union
 import json
 from datetime import datetime
+from scipy.stats import qmc
 
 # Project module imports
 from CFD_machine_learning import WingOptimizer, FIDELITY_LOW, FIDELITY_HIGH
-from xflr5_integration.parametric_wing import ParametricWing, CSTAirfoil
+from xflr5_integration.parametric_wing import ParametricWing, CSTAirfoil, NACA4Airfoil
 from avl_integration.avl_runner import AVLRunner
-from lf_evaluator import LowFidelityEvaluator, XFoilConfig, ld_from_forces
-from openfoam_runner.case_generator import MeshConfig, MeshCapError
+from lf_evaluator import (
+    LF_DATA_VERSION,
+    LowFidelityEvaluator,
+    XFoilConfig,
+    ld_from_forces,
+)
+from binary_paths import (
+    AVL_DEFAULT_PATH,
+    XFOIL_DEFAULT_PATH,
+)
+from modules.openfoam_runner.case_generator import MeshConfig, MeshCapError
 from parametric_CAD.geometry_validation import GeometryValidator
 import stall_detector
 from dataclasses import dataclass, asdict
+from modules.openfoam_runner.compute_profiles import (
+    CLUSTER_PROFILE,
+    get_compute_profile,
+    validate_compute_profile,
+)
 
 # Import baseline loader (moved to modules/ to avoid circular imports with app package)
 from baseline_loader import BaselineConfig, load_baseline_config, create_default_baseline_config
@@ -111,11 +126,18 @@ class CampaignCheckpoint:
     # Metadata & Versioning
     pipeline_version: str = "v2-ld-at-4deg"
     data_version: str = "ld-at-4deg-v1"
+    profile: str = "cluster"
+    mean_chord: float | None = None
+    reynolds: float | None = None
     objective_aoa_deg: float = 4.0
     failed_X: list = None
     lf_metric_values: dict = None
     hf_metric_values: dict = None
     cokriging_guarded: bool = False
+    lf_data_version: str = LF_DATA_VERSION
+    failed_reasons: list = None
+    n_hf_init: int = 8
+    hf_init_seed: int = 2024
 
 # ===========================================================================
 # Configuration & Constants
@@ -140,18 +162,20 @@ BASE_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_N_HF_TOTAL = 50
 DEFAULT_XI_START   = 0.1
 DEFAULT_XI_END     = 0.01
+DEFAULT_N_HF_INIT = 8
+DEFAULT_HF_INIT_SEED = 2024
 OBJECTIVE_AOA_DEG = 4.0
 DATA_VERSION = "ld-at-4deg-v1"
 
 # AVL Config
-AVL_PATH = r"C:\\Users\\adum\\Downloads\\avl352.exe"
+AVL_PATH = AVL_DEFAULT_PATH
 AVL_WORK_DIR = BASE_DIR / "avl_temp"
 
 # OpenFOAM Config
 OF_RUNS_DIR = Path(r"home/adum/openfoam_test/of_runs")  # Used for both local WSL and cluster modes; cluster config will override if in cluster mode
 OF_CORES = 4
 XFOIL_CONFIG = {
-    "binary_path": r"C:\Users\adum\Documents\Xfoil\xfoil.exe",
+    "binary_path": XFOIL_DEFAULT_PATH,
     "reynolds": 500000,
     "aoa_start": -2.0,
     "aoa_stop": 20.0,
@@ -166,6 +190,7 @@ def validate_evaluation_version(
     record: Dict[str, Any],
     expected_data_version: str = DATA_VERSION,
     expected_aoa_deg: float = OBJECTIVE_AOA_DEG,
+    expected_profile: str | None = None,
 ) -> None:
     """Reject evaluations produced for an older objective or AoA."""
     data_version = record.get("data_version")
@@ -174,6 +199,15 @@ def validate_evaluation_version(
             f"Refusing evaluation with data_version={data_version!r}; "
             f"current data_version is {expected_data_version!r}"
         )
+    if expected_profile is not None:
+        record_profile = record.get("profile")
+        if record_profile is not None and record_profile != expected_profile:
+            raise ValueError(
+                f"Refusing evaluation with profile={record_profile!r}; "
+                f"current profile is {expected_profile!r}"
+            )
+    if record.get("debug") is True or record.get("profile") == "local_debug":
+        raise ValueError("Refusing debug-profile HF evaluation for thesis data")
     aoa = record.get("objective_aoa_deg")
     if aoa is None or not np.isclose(float(aoa), float(expected_aoa_deg)):
         raise ValueError(
@@ -197,6 +231,278 @@ DEFAULT_CLUSTER_CONFIG = {
     "modules": ["gnu9/9.4.0", "openmpi4/4.1.1", "singularity/3.7.1"],
     "poll_interval_seconds": 30,
 }
+
+
+def make_hf_initial_design(
+    param_bounds: List[Tuple[float, float]],
+    n_points: int,
+    seed: int,
+) -> np.ndarray:
+    """Generate a space-filling initial HF design with fixed dimensions held constant."""
+    bounds = np.asarray(param_bounds, dtype=float)
+    if bounds.ndim != 2 or bounds.shape[1] != 2:
+        raise ValueError("param_bounds must be a list of (low, high) pairs")
+    if bounds.shape[0] == 0:
+        raise ValueError("param_bounds must contain at least one dimension")
+    if not np.all(np.isfinite(bounds)):
+        raise ValueError("param_bounds must contain only finite values")
+    if np.any(bounds[:, 0] > bounds[:, 1]):
+        raise ValueError("param_bounds contains low > high")
+    if not isinstance(n_points, int) or isinstance(n_points, bool) or n_points < 0:
+        raise ValueError("n_points must be an integer >= 0")
+
+    lows = bounds[:, 0]
+    highs = bounds[:, 1]
+    free_indices = np.flatnonzero(lows < highs)
+    design = np.repeat(lows.reshape(1, -1), n_points, axis=0)
+
+    if n_points == 0 or free_indices.size == 0:
+        return design
+
+    sobol_m = max(1, int(np.ceil(np.log2(n_points))))
+    sampler = qmc.Sobol(d=int(free_indices.size), scramble=True, seed=seed)
+    unit_samples = sampler.random_base2(m=sobol_m)[:n_points]
+    free_lows = lows[free_indices]
+    free_widths = highs[free_indices] - free_lows
+    design[:, free_indices] = free_lows + unit_samples * free_widths
+    return design
+
+
+def run_hf_initial_phase(
+    campaign: "MultiFidelityCampaign",
+    param_bounds: List[Tuple[float, float]],
+    n_hf_init: int = DEFAULT_N_HF_INIT,
+    hf_init_seed: int = DEFAULT_HF_INIT_SEED,
+    target_area: float = 0.3,
+    campaign_rows: Optional[List[Dict[str, Any]]] = None,
+    log_fn=None,
+) -> bool:
+    """Run the shared Sobol HF initial phase and stop before BO if it is incomplete."""
+    if not isinstance(n_hf_init, int) or isinstance(n_hf_init, bool) or n_hf_init < 1:
+        raise ValueError("n_hf_init must be an integer >= 1")
+    if not isinstance(hf_init_seed, int) or isinstance(hf_init_seed, bool):
+        raise ValueError("hf_init_seed must be an integer")
+
+    optimizer = campaign.optimizer
+    evaluator = campaign.evaluator
+    max_draws = 2 * n_hf_init
+
+    logger.info(
+        "HF initial design: n=%d, seed=%d, source=sobol",
+        n_hf_init,
+        hf_init_seed,
+    )
+    if log_fn is not None:
+        log_fn(f"HF initial design: n={n_hf_init}, seed={hf_init_seed}, source=sobol")
+
+    initial_design = make_hf_initial_design(
+        param_bounds,
+        n_points=max_draws,
+        seed=hf_init_seed,
+    )
+    existing_hf_obs = [
+        obs for obs in optimizer._observations
+        if obs.fidelity == FIDELITY_HIGH
+    ]
+    campaign.n_hf_completed = len(existing_hf_obs)
+
+    success_origins: set[tuple] = set()
+    success_evaluated: set[tuple] = set()
+    failed_origins: set[tuple] = set()
+    failed_evaluated: set[tuple] = set()
+    for row in getattr(campaign, "campaign_data", []) or []:
+        if row.get("stage") != "high_fidelity_initial":
+            continue
+        origin = row.get("original_X")
+        evaluated = row.get("evaluated_X")
+        if origin is not None:
+            try:
+                origin_key = tuple(np.asarray(origin, dtype=float).reshape(-1).tolist())
+                if row.get("success") is True:
+                    success_origins.add(origin_key)
+                elif row.get("success") is False:
+                    failed_origins.add(origin_key)
+            except (TypeError, ValueError):
+                pass
+        if evaluated is not None:
+            try:
+                evaluated_key = tuple(np.asarray(evaluated, dtype=float).reshape(-1).tolist())
+                if row.get("success") is True:
+                    success_evaluated.add(evaluated_key)
+                    if origin is None:
+                        success_origins.add(evaluated_key)
+                elif row.get("success") is False:
+                    failed_evaluated.add(evaluated_key)
+            except (TypeError, ValueError):
+                pass
+
+    successful_initial_count = len(success_origins)
+    def matches(candidate: np.ndarray, entries: List[np.ndarray]) -> bool:
+        return any(
+            np.max(np.abs(candidate - np.asarray(entry, dtype=float).reshape(-1))) <= 1e-9
+            for entry in entries
+        )
+
+    draw_count = 0
+    for candidate_index, candidate in enumerate(initial_design):
+        if successful_initial_count >= n_hf_init:
+            break
+        draw_count += 1
+
+        candidate_key = tuple(candidate.tolist())
+        success_resume_keys = list(success_origins) + list(success_evaluated)
+        if any(
+            np.max(np.abs(candidate - np.asarray(origin, dtype=float).reshape(-1))) <= 1e-9
+            for origin in (np.asarray(key, dtype=float) for key in success_resume_keys)
+        ):
+            continue
+        failed_resume_keys = list(failed_origins) + list(failed_evaluated)
+        if any(
+            np.max(np.abs(candidate - np.asarray(origin, dtype=float).reshape(-1))) <= 1e-9
+            for origin in (np.asarray(key, dtype=float) for key in failed_resume_keys)
+        ):
+            continue
+        if matches(candidate, [np.asarray(obs.X, dtype=float) for obs in existing_hf_obs]):
+            successful_initial_count += 1
+            continue
+        if matches(candidate, campaign.failed_X):
+            continue
+
+        point_label = f"{candidate_index + 1}/{max_draws}"
+        logger.info(
+            "  HF initial point %s original=%s",
+            point_label,
+            np.array2string(candidate, precision=6, separator=", "),
+        )
+        if log_fn is not None:
+            log_fn(
+                f"  HF initial point {point_label} original="
+                f"{np.array2string(candidate, precision=6, separator=', ')}"
+            )
+
+        evaluated_x, res_h = evaluate_with_tweaks(
+            evaluator,
+            candidate,
+            param_bounds,
+            FIDELITY_HIGH,
+            return_evaluated=True,
+        )
+        if evaluated_x is None:
+            evaluated_x = candidate.copy()
+
+        evaluated_x = np.asarray(evaluated_x, dtype=float).reshape(-1)
+        logger.info(
+            "  HF initial point %s evaluated=%s",
+            point_label,
+            np.array2string(evaluated_x, precision=6, separator=", "),
+        )
+        if log_fn is not None:
+            log_fn(
+                f"  HF initial point {point_label} evaluated="
+                f"{np.array2string(evaluated_x, precision=6, separator=', ')}"
+            )
+
+        if res_h:
+            metrics_dict = {
+                m: np.array([res_h[m]])
+                for m in optimizer.metrics
+                if res_h.get(m) is not None
+            }
+            if metrics_dict:
+                optimizer.add_observations(
+                    evaluated_x.reshape(1, -1),
+                    metrics_dict,
+                    fidelity=FIDELITY_HIGH,
+                )
+            successful_initial_count += 1
+            campaign.n_hf_completed += 1
+            row = {
+                "stage": "high_fidelity_initial",
+                "success": True,
+                "original_X": candidate.tolist(),
+                "evaluated_X": evaluated_x.tolist(),
+                "CL": float(res_h.get("CLmax", 0.0)) if res_h.get("CLmax") is not None else 0.0,
+                "CD": float(res_h.get("CD", 0.0)) if res_h.get("CD") is not None else 0.0,
+                "CL_CD": float(res_h.get("L_D_max", 0.0)) if res_h.get("L_D_max") is not None else 0.0,
+                "stall_aoa": float(res_h.get("alpha_stall", 0.0)),
+                "stall_detected": True,
+                "data_version": res_h.get("data_version", getattr(evaluator, "data_version", DATA_VERSION)),
+                "objective_aoa_deg": float(res_h.get("objective_aoa_deg", OBJECTIVE_AOA_DEG)),
+                "profile": res_h.get("profile", getattr(evaluator, "profile_name", "cluster")),
+                "debug": bool(res_h.get("debug", False)),
+                "n_cells": res_h.get("n_cells"),
+                "iterations": res_h.get("iterations", 0),
+                "converged": bool(res_h.get("converged", False)),
+                "spread": res_h.get("spread"),
+                "ld_last": res_h.get("ld_last"),
+                "convergence_mean_shift_limit": res_h.get("convergence_mean_shift_limit"),
+                "convergence_range_cap": res_h.get("convergence_range_cap"),
+                "convergence_hold_rows": res_h.get("convergence_hold_rows"),
+                "convergence_window": res_h.get("convergence_window"),
+                "shift": res_h.get("shift"),
+                "range": res_h.get("range"),
+                "final_shift": res_h.get("final_shift", res_h.get("shift")),
+                "final_range": res_h.get("final_range", res_h.get("range")),
+                "wall_time_s": res_h.get("wall_time_s"),
+                "yplus_mean": res_h.get("yplus_mean"),
+                "yplus_max": res_h.get("yplus_max"),
+                "yplus_min": res_h.get("yplus_min"),
+                "reynolds": res_h.get("reynolds"),
+                "mean_chord": res_h.get("mean_chord"),
+            }
+            campaign.campaign_data.append(row)
+            if campaign_rows is not None:
+                campaign_rows.append(row)
+            campaign.save_checkpoint()
+            success_origins.add(candidate_key)
+            success_evaluated.add(tuple(evaluated_x.tolist()))
+        else:
+            reason = getattr(evaluator, "last_failure_reason", None) or "HF evaluation failed"
+            campaign.record_failed_hf_x(evaluated_x, reason)
+            campaign.campaign_data.append(
+                {
+                    "stage": "high_fidelity_initial",
+                    "success": False,
+                    "original_X": candidate.tolist(),
+                    "evaluated_X": evaluated_x.tolist(),
+                    "reason": reason,
+                }
+            )
+            campaign.save_checkpoint()
+            failed_origins.add(candidate_key)
+            failed_evaluated.add(tuple(evaluated_x.tolist()))
+            logger.error(
+                "  High-fidelity initial point %s marked failed: %s",
+                point_label,
+                reason,
+            )
+            if log_fn is not None:
+                log_fn(
+                    f"  High-fidelity initial point {point_label} marked failed: {reason}"
+                )
+
+        if successful_initial_count >= n_hf_init:
+            break
+
+    if successful_initial_count < n_hf_init:
+        missing = n_hf_init - successful_initial_count
+        message = (
+            f"HF initial design failed: reached the cap of {max_draws} draws "
+            f"with {successful_initial_count}/{n_hf_init} successful points "
+            f"(missing {missing}); no BO iterations will start"
+        )
+        logger.error(message)
+        if log_fn is not None:
+            log_fn("ERROR: " + message)
+        return False
+
+    logger.info(
+        "HF initial design status: successful initial points=%d/%d, draws=%d",
+        successful_initial_count,
+        n_hf_init,
+        draw_count,
+    )
+    return True
 
 
 def get_conservative_bounds(n_params: int) -> List[Tuple[float, float]]:
@@ -605,6 +911,7 @@ class MultiFidelityEvaluator:
                  mesh_settings: Optional[dict] = None, solver_settings: Optional[dict] = None,
                  target_area: float = 0.3, xfoil_config: Optional[dict] = None,
                  execution_mode: str = "local", cluster_config: Optional[dict] = None,
+                 compute_profile: Optional[str] = None,
                  n_hf_total: int = DEFAULT_N_HF_TOTAL,
                  xi_start: float = DEFAULT_XI_START,
                  xi_end: float = DEFAULT_XI_END,
@@ -622,8 +929,24 @@ class MultiFidelityEvaluator:
         self.objective_aoa_deg = float(objective_aoa_deg)
         self.min_cl = None if min_cl is None else float(min_cl)
         self.lf_evaluator = LowFidelityEvaluator(self.low_fi_runner, self.xfoil_config)
-        self.of_runs_dir = of_runs_dir or OF_RUNS_DIR
-        self.n_cores = n_cores
+        requested_profile = get_compute_profile(explicit_profile=compute_profile)
+        validate_compute_profile(execution_mode, requested_profile)
+        self.compute_profile = CLUSTER_PROFILE if execution_mode == "cluster" else requested_profile
+        self.profile_name = self.compute_profile.name
+        self.data_version = self.compute_profile.data_version
+        self.profile_reynolds = None
+        self.profile_mean_chord = None
+        if of_runs_dir is not None:
+            self.of_runs_dir = of_runs_dir
+        elif execution_mode == "cluster":
+            self.of_runs_dir = OF_RUNS_DIR
+        else:
+            self.of_runs_dir = Path(root_dir) / self.compute_profile.results_dir
+        self.n_cores = (
+            int(self.compute_profile.n_cores)
+            if execution_mode != "cluster" and self.compute_profile.n_cores is not None
+            else n_cores
+        )
         self.mesh_settings = mesh_settings
         self.solver_settings = solver_settings
         self.target_area = target_area
@@ -638,6 +961,18 @@ class MultiFidelityEvaluator:
         # Bias correction state (Legacy, unused but kept for compatibility)
         self.alpha_correction = 3.0
         self.recorded_offsets = []
+
+    def _run_adaptive_polar_cfd_local(self, wing, actual_area, xfoil_stall_aoa):
+        """Compatibility fallback: rerun the adaptive polar through local execution."""
+        cluster_mode = self.execution_mode
+        cluster_config = self.cluster_config
+        self.execution_mode = "local"
+        self.cluster_config = None
+        try:
+            return self.run_adaptive_polar_cfd(wing, actual_area, xfoil_stall_aoa)
+        finally:
+            self.execution_mode = cluster_mode
+            self.cluster_config = cluster_config
 
     def run_adaptive_polar_cfd(self, wing, actual_area, xfoil_stall_aoa):
         """
@@ -665,7 +1000,9 @@ class MultiFidelityEvaluator:
             ref_area=of_ref_area,
             execution_mode=self.execution_mode,
             cluster_config=self.cluster_config,
-            mesh_config=copy.deepcopy(self.mesh_config)
+            mesh_config=copy.deepcopy(self.mesh_config),
+            mean_chord=(wing.root_chord + wing.tip_chord) / 2.0,
+            compute_profile=self.compute_profile,
         )
         
         polar_history = []
@@ -768,12 +1105,14 @@ class MultiFidelityEvaluator:
 
     def run_fixed_aoa_cfd(self, wing, actual_area):
         """Run one converged OpenFOAM solve at the campaign objective AoA."""
+        self.last_failure_reason = None
         work_dir = self.of_runs_dir / f"bo_fixed_{int(time.time())}"
         work_dir.mkdir(parents=True, exist_ok=True)
 
         temp_stl = work_dir / "wing.stl"
         stl_info = wing_to_stl(wing, temp_stl, target_area=self.target_area)
         if not stl_info:
+            self.last_failure_reason = "Geometry generation failed"
             logger.error("  Geometry generation failed.")
             return None
 
@@ -787,6 +1126,8 @@ class MultiFidelityEvaluator:
             execution_mode=self.execution_mode,
             cluster_config=self.cluster_config,
             mesh_config=copy.deepcopy(self.mesh_config),
+            mean_chord=(wing.root_chord + wing.tip_chord) / 2.0,
+            compute_profile=self.compute_profile,
         )
 
         try:
@@ -799,25 +1140,44 @@ class MultiFidelityEvaluator:
                 cell_tolerance=0.05,
             )
         except MeshCapError as exc:
+            self.last_failure_reason = f"Mesh cap error: {exc}"
             logger.error("  Mesh cap error, design point marked failed: %s", exc)
+            return None
+        except RuntimeError as exc:
+            self.last_failure_reason = str(exc)
+            logger.error("  OpenFOAM evaluation failed, design point marked failed: %s", exc)
             return None
 
         data = res.get(self.objective_aoa_deg) if res else None
         if not isinstance(data, dict):
+            self.last_failure_reason = f"OpenFOAM solve failed at fixed AoA={self.objective_aoa_deg:.2f} deg"
             logger.warning("  OpenFOAM solve failed at fixed AoA=%.2f deg.", self.objective_aoa_deg)
             return None
         if data.get("converged") is not True:
+            if self.compute_profile.is_cluster:
+                self.last_failure_reason = f"OpenFOAM solve did not converge at fixed AoA={self.objective_aoa_deg:.2f} deg"
+                logger.warning(
+                    "  OpenFOAM solve did not converge at fixed AoA=%.2f deg.",
+                    self.objective_aoa_deg,
+                )
+                return None
             logger.warning(
-                "  OpenFOAM solve did not converge at fixed AoA=%.2f deg.",
+                "  Local profile hard-cap/result was not converged at fixed AoA=%.2f deg; "
+                "keeping the point as an HF observation.",
                 self.objective_aoa_deg,
             )
-            return None
 
         cl = data.get("cl")
         cd = data.get("cd")
         cm = data.get("cm", 0.0)
-        ld = ld_from_forces(cl, cd)
+        ld = data.get("ld")
         if ld is None:
+            ld = ld_from_forces(cl, cd)
+        if ld is None:
+            self.last_failure_reason = (
+                f"OpenFOAM forces invalid at AoA={self.objective_aoa_deg:.2f} deg: "
+                f"CL={cl} CD={cd}"
+            )
             logger.warning(
                 "  OpenFOAM forces invalid at AoA=%.2f deg: CL=%s CD=%s",
                 self.objective_aoa_deg,
@@ -833,16 +1193,49 @@ class MultiFidelityEvaluator:
         if not np.isfinite(cm_value):
             cm_value = 0.0
 
+        mean_chord = data.get("mean_chord")
+        if mean_chord is None:
+            mean_chord = (wing.root_chord + wing.tip_chord) / 2.0
+        reynolds = data.get("reynolds")
+        if reynolds is None:
+            reynolds = 20.0 * float(mean_chord) / 1.5e-05
+        self.profile_reynolds = reynolds
+        self.profile_mean_chord = mean_chord
+
         return {
             "cl": float(cl),
             "cd": float(cd),
             "cm": cm_value,
             "ld": ld,
-            "converged": True,
+            "converged": bool(data.get("converged", False)),
+            "stop_reason": data.get("stop_reason"),
+            "iterations": int(data.get("iterations", 0)),
+            "spread": data.get("spread"),
+            "n_cells": data.get("n_cells"),
+            "ld_last": data.get("ld_last"),
+            "convergence_mean_shift_limit": data.get("convergence_mean_shift_limit"),
+            "convergence_range_cap": data.get("convergence_range_cap"),
+            "convergence_hold_rows": data.get("convergence_hold_rows"),
+            "convergence_window": data.get("convergence_window"),
+            "shift": data.get("shift"),
+            "range": data.get("range"),
+            "final_shift": data.get("final_shift", data.get("shift")),
+            "final_range": data.get("final_range", data.get("range")),
+            "wall_time_s": data.get("wall_time_s"),
+            "yplus_mean": data.get("yplus_mean"),
+            "yplus_max": data.get("yplus_max"),
+            "yplus_min": data.get("yplus_min"),
+            "reynolds": reynolds,
+            "mean_chord": mean_chord,
+            "profile": data.get("profile", self.profile_name),
+            "data_version": data.get("data_version", self.data_version),
+            "debug": bool(data.get("debug", self.compute_profile.debug)),
         }
 
     def evaluate(self, X: np.ndarray, fidelity: int) -> Dict[str, Any]:
         logger.info(f"Evaluator entry: fidelity={fidelity}, design_vector={X.tolist()}")
+        if fidelity == FIDELITY_HIGH:
+            self.last_failure_reason = None
         wing = build_wing_from_vector(X, target_area=self.target_area)
         n_params = len(X)
         
@@ -890,7 +1283,7 @@ class MultiFidelityEvaluator:
                     "alpha_stall_avl": self.objective_aoa_deg,
                     "xfoil_stall_aoa": self.objective_aoa_deg,
                     "objective_aoa_deg": self.objective_aoa_deg,
-                    "data_version": DATA_VERSION,
+                    "data_version": LF_DATA_VERSION,
                     "avl_monotonic": False,
                     "CL0": 0.0,
                     "Cm_cruise": 0.0,
@@ -948,7 +1341,7 @@ class MultiFidelityEvaluator:
                 results['alpha_stall'] = self.objective_aoa_deg
                 results['alpha_stall_avl'] = self.objective_aoa_deg
                 results['objective_aoa_deg'] = self.objective_aoa_deg
-                results['data_version'] = DATA_VERSION
+                results['data_version'] = LF_DATA_VERSION
                 results['avl_monotonic'] = False
                 results['actual_area'] = actual_area
                 results['stall_detected'] = True
@@ -989,21 +1382,49 @@ class MultiFidelityEvaluator:
                 "alpha_stall": self.objective_aoa_deg,
                 "alpha_stall_avl": self.objective_aoa_deg,
                 "objective_aoa_deg": self.objective_aoa_deg,
-                "data_version": DATA_VERSION,
+                "data_version": fixed.get("data_version", self.data_version),
                 "CL0": cl,
                 "Cm_cruise": fixed["cm"],
                 "CD": cd,
-                "converged": True,
-                "unconverged": False,
+                "converged": bool(fixed["converged"]),
+                "stop_reason": fixed.get("stop_reason"),
+                "unconverged": not bool(fixed["converged"]),
                 "stall_detected": True,
                 "min_cl_passed": True,
+                "profile": fixed.get("profile", self.profile_name),
+                "debug": bool(fixed.get("debug", False)),
+                "n_cells": fixed.get("n_cells"),
+                "iterations": fixed.get("iterations", 0),
+                "spread": fixed.get("spread"),
+                "ld_last": fixed.get("ld_last"),
+                "convergence_mean_shift_limit": fixed.get("convergence_mean_shift_limit"),
+                "convergence_range_cap": fixed.get("convergence_range_cap"),
+                "convergence_hold_rows": fixed.get("convergence_hold_rows"),
+                "convergence_window": fixed.get("convergence_window"),
+                "shift": fixed.get("shift"),
+                "range": fixed.get("range"),
+                "final_shift": fixed.get("final_shift", fixed.get("shift")),
+                "final_range": fixed.get("final_range", fixed.get("range")),
+                "wall_time_s": fixed.get("wall_time_s"),
+                "yplus_mean": fixed.get("yplus_mean"),
+                "yplus_max": fixed.get("yplus_max"),
+                "yplus_min": fixed.get("yplus_min"),
+                "reynolds": fixed.get("reynolds"),
+                "mean_chord": fixed.get("mean_chord"),
             }
 
 # ===========================================================================
 # Robust Evaluation with Tweaking
 # ===========================================================================
 
-def evaluate_with_tweaks(evaluator, x_raw, param_bounds, fidelity, max_retries=5):
+def evaluate_with_tweaks(
+    evaluator,
+    x_raw,
+    param_bounds,
+    fidelity,
+    max_retries=5,
+    return_evaluated=False,
+):
     """
     Attempts to evaluate a wing, and if it fails validation, applies small
     perturbations (tweaks) to bring it into the valid design space.
@@ -1043,12 +1464,13 @@ def evaluate_with_tweaks(evaluator, x_raw, param_bounds, fidelity, max_retries=5
                 if res_last is not None:
                     logger.info("  Salvaged high-fi design despite pre-screen failure.")
                     return x, res_last
+                return (x, None) if return_evaluated else (None, None)
             # In low-fi 9-param mode, allow evaluator to decide.
             if fidelity == FIDELITY_LOW and n_params == 9:
                 res_last = evaluator.evaluate(x, fidelity)
                 if res_last is not None:
                     return x, res_last
-            return None, None
+            return (x, None) if return_evaluated else (None, None)
         res = evaluator.evaluate(x, fidelity)
         if res is not None:
             if attempt > 0:
@@ -1062,7 +1484,7 @@ def evaluate_with_tweaks(evaluator, x_raw, param_bounds, fidelity, max_retries=5
                 noise = np.random.normal(0, 0.01 * (high - low))
                 x[i] = np.clip(x[i] + noise, low, high)
                 
-    return None, None
+    return (x, None) if return_evaluated else (None, None)
 
 # ===========================================================================
 # Sensitivity Analysis Plotting
@@ -1146,11 +1568,20 @@ def plot_sensitivity_analysis(optimizer, baseline_x, param_bounds, param_names, 
 def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local",
                      cluster_config=None, bound_fraction_override=None,
                      n_hf_total=DEFAULT_N_HF_TOTAL, xi_start=DEFAULT_XI_START, xi_end=DEFAULT_XI_END,
-                     objective_aoa_deg=OBJECTIVE_AOA_DEG, min_cl=None, cokriging_guarded=False):
+                     objective_aoa_deg=OBJECTIVE_AOA_DEG, min_cl=None, cokriging_guarded=False,
+                     compute_profile=None, n_hf_init=DEFAULT_N_HF_INIT,
+                     hf_init_seed=DEFAULT_HF_INIT_SEED):
     """
     Main Multi-Fidelity Bayesian Optimization entry point.
     n_hf_total, xi_start, xi_end are forwarded to MultiFidelityCampaign with sensible defaults.
     """
+    resolved_profile = get_compute_profile(explicit_profile=compute_profile)
+    validate_compute_profile(execution_mode, resolved_profile)
+    logger.info(f"compute_profile={resolved_profile.name}")
+    logger.info(f"execution_mode={execution_mode}")
+    if not isinstance(n_hf_init, int) or isinstance(n_hf_init, bool) or n_hf_init < 1:
+        raise ValueError("n_hf_init must be an integer >= 1")
+
     n_params = 9
     param_names = [
         'semi_span', 'taper', 'twist_tip', 'sweep', 
@@ -1191,6 +1622,7 @@ def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local"
     evaluator = MultiFidelityEvaluator(
         target_area=target_area, xfoil_config=xfoil_config,
         execution_mode=execution_mode, cluster_config=cluster_config,
+        compute_profile=resolved_profile.name,
         objective_aoa_deg=float(objective_aoa_deg),
         min_cl=min_cl,
     )
@@ -1219,7 +1651,7 @@ def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local"
                     "CL_CD": float(res.get("L_D_max", 0.0)) if res.get("L_D_max") is not None else 0.0,
                     "stall_aoa": float(res.get("alpha_stall", 0.0)),
                     "stall_detected": bool(res.get("stall_detected", False)),
-                    "data_version": DATA_VERSION,
+                    "data_version": LF_DATA_VERSION,
                     "objective_aoa_deg": float(res.get("objective_aoa_deg", OBJECTIVE_AOA_DEG)),
                 }
             )
@@ -1247,7 +1679,7 @@ def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local"
                     "CL_CD": float(res.get("L_D_max", 0.0)) if res.get("L_D_max") is not None else 0.0,
                     "stall_aoa": float(res.get("alpha_stall", 0.0)),
                     "stall_detected": bool(res.get("stall_detected", False)),
-                    "data_version": DATA_VERSION,
+                    "data_version": LF_DATA_VERSION,
                     "objective_aoa_deg": float(res.get("objective_aoa_deg", OBJECTIVE_AOA_DEG)),
                 }
             )
@@ -1278,34 +1710,10 @@ def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local"
             BASE_DIR / "parameter_sensitivity_dashboard.png"
         )
 
-    logger.info("=== Starting High-Fi Seed (Best Low-Fi) ===")
-    if len(optimizer._observations) > 0:
-        ld_low = [obs.y.get('L_D_max', -float('inf')) for obs in optimizer._observations if obs.fidelity == FIDELITY_LOW]
-        if ld_low:
-            best_idx = int(np.argmax(ld_low))
-            x_high = X_low[best_idx]
-            res_h = evaluator.evaluate(x_high, FIDELITY_HIGH)
-            if res_h:
-                metrics_dict = {m: np.array([res_h[m]]) for m in optimizer.metrics if res_h.get(m) is not None}
-                if metrics_dict:
-                    optimizer.add_observations(x_high.reshape(1, -1), metrics_dict, fidelity=FIDELITY_HIGH)
-                campaign_rows.append(
-                    {
-                        "stage": "high_fidelity_seed",
-                        "CL": float(res_h.get("CLmax", 0.0)) if res_h.get("CLmax") is not None else 0.0,
-                        "CD": 0.0,
-                        "CL_CD": float(res_h.get("L_D_max", 0.0)) if res_h.get("L_D_max") is not None else 0.0,
-                        "stall_aoa": float(res_h.get("alpha_stall", 0.0)),
-                        "stall_detected": True,
-                        "data_version": DATA_VERSION,
-                        "objective_aoa_deg": float(res_h.get("objective_aoa_deg", OBJECTIVE_AOA_DEG)),
-                    }
-                )
-
     # ===========================================================================
     # PHASE 3: Bayesian Optimization (OpenFOAM)
     # ===========================================================================
-    # Initialize the Campaign Orchestrator
+    # Initialize the Campaign Orchestrator before the initial HF design stage.
     campaign = MultiFidelityCampaign(
         optimizer=optimizer,
         evaluator=evaluator,
@@ -1315,10 +1723,20 @@ def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local"
         param_bounds=param_bounds,
         param_names=param_names,
         cokriging_guarded=cokriging_guarded,
+        n_hf_init=n_hf_init,
+        hf_init_seed=hf_init_seed,
     )
-    
-    # Track HF evaluations completed before BO (the seed counts)
-    campaign.n_hf_completed = len([obs for obs in optimizer._observations if obs.fidelity == FIDELITY_HIGH])
+
+    initial_ready = run_hf_initial_phase(
+        campaign,
+        param_bounds,
+        n_hf_init=campaign.n_hf_init,
+        hf_init_seed=campaign.hf_init_seed,
+        target_area=target_area,
+        campaign_rows=campaign_rows,
+    )
+    if not initial_ready:
+        return
 
     logger.info(f"=== Starting Bayesian Optimization Loop (iters={n_iter}) ===")
     logger.info(f"BO Schedule: xi decays from {xi_start} to {xi_end} over {n_hf_total} HF evaluations.")
@@ -1397,7 +1815,10 @@ def run_optimization(n_low=10, n_iter=5, target_area=0.3, execution_mode="local"
             "performance": obs.y,
             "design_vector": obs.X.tolist(),
             "param_names": param_names,
-            "fidelity": "High-Fidelity (OpenFOAM)"
+            "fidelity": "High-Fidelity (OpenFOAM)",
+            "execution_mode": execution_mode,
+            "profile": evaluator.profile_name,
+            "data_version": evaluator.data_version,
         }
         with open(json_path, 'w') as f:
             json.dump(metadata, f, indent=4)
@@ -1440,7 +1861,9 @@ class MultiFidelityCampaign:
                  param_bounds: List[Tuple[float, float]] = None,
                  param_names: List[str] = None,
                  campaign_id: Optional[str] = None,
-                 cokriging_guarded: bool = False):
+                 cokriging_guarded: bool = False,
+                 n_hf_init: int = DEFAULT_N_HF_INIT,
+                 hf_init_seed: int = DEFAULT_HF_INIT_SEED):
         self.optimizer = optimizer
         self.evaluator = evaluator
         self.n_hf_total = n_hf_total
@@ -1449,14 +1872,20 @@ class MultiFidelityCampaign:
         self.param_bounds = param_bounds
         self.param_names = param_names
         self.cokriging_guarded = cokriging_guarded
+        self.n_hf_init = n_hf_init
+        self.hf_init_seed = hf_init_seed
         
         self.n_hf_completed = 0
         self.campaign_data = []
         self.campaign_id = campaign_id or f"wing_opt_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         self.pipeline_version = "v2-ld-at-4deg"
-        self.data_version = DATA_VERSION
+        self.data_version = getattr(evaluator, "data_version", DATA_VERSION)
+        self.profile_name = getattr(evaluator, "profile_name", "cluster")
+        self.profile_reynolds = getattr(evaluator, "profile_reynolds", None)
+        self.profile_mean_chord = getattr(evaluator, "profile_mean_chord", None)
         self.objective_aoa_deg = float(getattr(evaluator, "objective_aoa_deg", OBJECTIVE_AOA_DEG))
         self.failed_X: List[np.ndarray] = []
+        self.failed_reasons: Dict[tuple, str] = {}
         self.checkpoint_dir = Path(root_dir) / "results" / "checkpoints"
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         # Cache of CLmax partial-dependence arrays from the previous BO iteration;
@@ -1470,7 +1899,7 @@ class MultiFidelityCampaign:
         from CFD_machine_learning import xi_schedule
         return xi_schedule(self.n_hf_completed, self.n_hf_total, self.xi_start, self.xi_end)
 
-    def record_failed_hf_x(self, x: np.ndarray) -> None:
+    def record_failed_hf_x(self, x: np.ndarray, reason: str = "HF evaluation failed") -> None:
         """Persist a rejected HF candidate for distance exclusion in acquisition."""
         candidate = np.asarray(x, dtype=float).reshape(-1)
         if candidate.size != len(self.param_bounds):
@@ -1486,6 +1915,7 @@ class MultiFidelityCampaign:
             if np.linalg.norm(candidate - failed) <= 1e-10:
                 return
         self.failed_X.append(candidate.copy())
+        self.failed_reasons[tuple(candidate.tolist())] = reason
 
     def get_failed_x_radius_normalized(self) -> float:
         """Scale the failed-X exclusion radius from fitted GP ARD lengthscales."""
@@ -1763,7 +2193,9 @@ class MultiFidelityCampaign:
         # Execute evaluation
         x_final, res = evaluate_with_tweaks(self.evaluator, next_x_raw, self.param_bounds, FIDELITY_HIGH)
         if res is None:
-            self.record_failed_hf_x(next_x_raw)
+            reason = getattr(self.evaluator, "last_failure_reason", None) or "HF evaluation failed"
+            logger.error("  High-fidelity point marked failed: %s", reason)
+            self.record_failed_hf_x(next_x_raw, reason)
             self.save_checkpoint()
         
         if res:
@@ -1904,6 +2336,28 @@ class MultiFidelityCampaign:
                 "stall_detected": True,
                 "objective_aoa_deg": self.objective_aoa_deg,
                 "data_version": self.data_version,
+                "profile": res.get("profile", self.profile_name),
+                "debug": bool(res.get("debug", False)),
+                "n_cells": res.get("n_cells"),
+                "iterations": res.get("iterations", 0),
+                "converged": bool(res.get("converged", False)),
+                "stop_reason": res.get("stop_reason"),
+                "spread": res.get("spread"),
+                "ld_last": res.get("ld_last"),
+                "convergence_mean_shift_limit": res.get("convergence_mean_shift_limit"),
+                "convergence_range_cap": res.get("convergence_range_cap"),
+                "convergence_hold_rows": res.get("convergence_hold_rows"),
+                "convergence_window": res.get("convergence_window"),
+                "shift": res.get("shift"),
+                "range": res.get("range"),
+                "final_shift": res.get("final_shift", res.get("shift")),
+                "final_range": res.get("final_range", res.get("range")),
+                "wall_time_s": res.get("wall_time_s"),
+                "yplus_mean": res.get("yplus_mean"),
+                "yplus_max": res.get("yplus_max"),
+                "yplus_min": res.get("yplus_min"),
+                "reynolds": res.get("reynolds"),
+                "mean_chord": res.get("mean_chord"),
                 "xi": current_xi,
                 "regression_warning": regression_warn,  # [Fix 3]
             }
@@ -1963,9 +2417,19 @@ class MultiFidelityCampaign:
                 xi_current=self.get_current_xi(),
                 iteration_log=self.campaign_data,
                 data_version=self.data_version,
+                profile=self.profile_name,
+                mean_chord=self.profile_mean_chord,
+                reynolds=self.profile_reynolds,
                 objective_aoa_deg=self.objective_aoa_deg,
                 cokriging_guarded=self.cokriging_guarded,
+                lf_data_version=LF_DATA_VERSION,
+                n_hf_init=self.n_hf_init,
+                hf_init_seed=self.hf_init_seed,
                 failed_X=[x.tolist() for x in self.failed_X],
+                failed_reasons=[
+                    {"x": x.tolist(), "reason": self.failed_reasons.get(tuple(x.tolist()), "HF evaluation failed")}
+                    for x in self.failed_X
+                ],
                 lf_metric_values={
                     metric: [o.y.get(metric) for o in lf_obs]
                     for metric in self.optimizer.metrics
@@ -2007,13 +2471,56 @@ class MultiFidelityCampaign:
             
         with open(path, 'r') as f:
             data = json.load(f)
-            
+
+        stored_lf_data_version = data.get("lf_data_version")
+        if (
+            stored_lf_data_version is not None
+            and stored_lf_data_version != LF_DATA_VERSION
+        ):
+            raise ValueError(
+                f"Refusing checkpoint with LF data_version={stored_lf_data_version!r}; "
+                f"current LF data_version is {LF_DATA_VERSION!r}. "
+                "Old inviscid-LF checkpoints must be recreated."
+            )
+        if stored_lf_data_version is None:
+            complete_checkpoint_payload = all(
+                key in data
+                for key in (
+                    "lf_X",
+                    "lf_Y_clmax",
+                    "lf_Y_ld",
+                    "hf_X",
+                    "hf_Y_clmax",
+                    "hf_Y_ld",
+                    "gp_params",
+                )
+            )
+            if not complete_checkpoint_payload:
+                raise ValueError(
+                    "Refusing incomplete checkpoint without lf_data_version: "
+                    f"current LF data_version is {LF_DATA_VERSION!r}. "
+                    "Old inviscid-LF checkpoints must be recreated."
+                )
+
         # Objective data version is intentionally not overridable.
         stored_data_version = data.get("data_version")
         if stored_data_version != self.data_version:
             raise ValueError(
                 f"Refusing checkpoint with data_version={stored_data_version!r}; "
                 f"current objective data_version is {self.data_version!r}."
+            )
+        stored_profile = data.get("profile")
+        if stored_profile is not None and stored_profile != self.profile_name:
+            raise ValueError(
+                f"Refusing checkpoint with profile={stored_profile!r}; "
+                f"current profile is {self.profile_name!r}. "
+                "Use a checkpoint produced by the same COMPUTE_PROFILE."
+            )
+        if stored_profile is None and self.profile_name != "cluster":
+            raise ValueError(
+                "Refusing legacy checkpoint without profile metadata for "
+                f"current profile={self.profile_name!r}; use a checkpoint "
+                "produced by the same COMPUTE_PROFILE."
             )
         stored_aoa = data.get("objective_aoa_deg")
         if stored_aoa is None or not np.isclose(float(stored_aoa), self.objective_aoa_deg):
@@ -2049,9 +2556,47 @@ class MultiFidelityCampaign:
         lf_metric_values = data.get("lf_metric_values") or {}
         hf_metric_values = data.get("hf_metric_values") or {}
         for metric, values in lf_metric_values.items():
-            lf_Y[metric] = np.asarray(values, dtype=float)
+            try:
+                metric_values = np.asarray(values, dtype=float).reshape(-1)
+            except (TypeError, ValueError) as exc:
+                logger.warning(
+                    "Ignoring LF checkpoint metric %r because it could not be converted to floats: %s",
+                    metric,
+                    exc,
+                )
+                continue
+            if not np.any(np.isfinite(metric_values)):
+                continue
+            non_finite_count = int(np.count_nonzero(~np.isfinite(metric_values)))
+            if non_finite_count:
+                logger.warning(
+                    "LF checkpoint metric %r has %d non-finite value(s); "
+                    "preserving existing checkpoint filtering behaviour.",
+                    metric,
+                    non_finite_count,
+                )
+            lf_Y[metric] = metric_values
         for metric, values in hf_metric_values.items():
-            hf_Y[metric] = np.asarray(values, dtype=float)
+            try:
+                metric_values = np.asarray(values, dtype=float).reshape(-1)
+            except (TypeError, ValueError) as exc:
+                logger.warning(
+                    "Ignoring HF checkpoint metric %r because it could not be converted to floats: %s",
+                    metric,
+                    exc,
+                )
+                continue
+            if not np.any(np.isfinite(metric_values)):
+                continue
+            non_finite_count = int(np.count_nonzero(~np.isfinite(metric_values)))
+            if non_finite_count:
+                logger.warning(
+                    "HF checkpoint metric %r has %d non-finite value(s); "
+                    "preserving existing checkpoint filtering behaviour.",
+                    metric,
+                    non_finite_count,
+                )
+            hf_Y[metric] = metric_values
 
         lf_valid = np.isfinite(lf_Y["CLmax"]) & np.isfinite(lf_Y["L_D_max"])
         hf_valid = np.isfinite(hf_Y["CLmax"]) & np.isfinite(hf_Y["L_D_max"])
@@ -2065,6 +2610,26 @@ class MultiFidelityCampaign:
         self.optimizer._observations = []
         self.optimizer.add_observations(lf_X, lf_Y, fidelity=FIDELITY_LOW, fit=False)
         self.optimizer.add_observations(hf_X, hf_Y, fidelity=FIDELITY_HIGH, fit=False)
+        restored_lf_count = sum(
+            observation.fidelity == FIDELITY_LOW
+            for observation in self.optimizer._observations
+        )
+        restored_hf_count = sum(
+            observation.fidelity == FIDELITY_HIGH
+            for observation in self.optimizer._observations
+        )
+        if restored_lf_count != len(lf_X):
+            logger.warning(
+                "Checkpoint LF restore appended %d observations but %d finite LF rows were available.",
+                restored_lf_count,
+                len(lf_X),
+            )
+        if restored_hf_count != len(hf_X):
+            logger.warning(
+                "Checkpoint HF restore appended %d observations but %d finite HF rows were available.",
+                restored_hf_count,
+                len(hf_X),
+            )
         
         # Restore GP Params (Warm Start)
         self.optimizer.set_gp_params(data["gp_params"])
@@ -2113,6 +2678,8 @@ class MultiFidelityCampaign:
         self.n_hf_completed = data["n_hf_completed"]
         self.campaign_data = data["iteration_log"]
         self.cokriging_guarded = data.get("cokriging_guarded", self.cokriging_guarded)
+        self.n_hf_init = int(data.get("n_hf_init", self.n_hf_init))
+        self.hf_init_seed = int(data.get("hf_init_seed", self.hf_init_seed))
         self._created_at = data["created_at"]
         failed_entries = data.get("failed_X", [])
         if failed_entries is None:
@@ -2146,10 +2713,23 @@ class MultiFidelityCampaign:
                 continue
             restored_failed_X.append(candidate)
         self.failed_X = restored_failed_X
+        self.failed_reasons = {}
+        restored_failed_reasons = data.get("failed_reasons") or []
+        if isinstance(restored_failed_reasons, list):
+            for entry in restored_failed_reasons:
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    reason_x = np.asarray(entry.get("x"), dtype=float).reshape(-1)
+                    reason = str(entry.get("reason") or "HF evaluation failed")
+                except (TypeError, ValueError):
+                    continue
+                if reason_x.size == len(self.param_bounds) and np.all(np.isfinite(reason_x)):
+                    self.failed_reasons[tuple(reason_x.tolist())] = reason
         
         best_ld = data.get("best_hf_ld", data.get("best_hf_clmax", -1e9))
         logger.info(
-            f"Resumed from checkpoint: {len(lf_X)} LF, {len(hf_X)} HF, "
+            f"Resumed from checkpoint: {restored_lf_count} LF, {restored_hf_count} HF, "
             f"best L/D={float(best_ld):.4f}"
         )
         return True
@@ -2159,8 +2739,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-Fidelity Wing Optimization Campaign")
     parser.add_argument("--mode", choices=["local", "cluster"], default="local",
                         help="Execution mode: 'local' (WSL) or 'cluster' (HPC/SLURM)")
+    parser.add_argument("--compute-profile", choices=["cluster", "local", "local_debug"],
+                        default=None,
+                        help="Compute profile (explicit value overrides COMPUTE_PROFILE)")
     parser.add_argument("--n-low", type=int, default=10, help="Number of low-fidelity DOE samples")
     parser.add_argument("--n-iter", type=int, default=5, help="Number of BO iterations")
+    parser.add_argument("--n-hf-init", type=int, default=DEFAULT_N_HF_INIT,
+                        help="Number of space-filling high-fidelity initial points")
+    parser.add_argument("--hf-init-seed", type=int, default=DEFAULT_HF_INIT_SEED,
+                        help="Seed for deterministic high-fidelity initial design")
     parser.add_argument("--target-area", type=float, default=0.3, help="Target wing area (m^2)")
     parser.add_argument("--bound-fraction", type=float, default=None,
                         help="Bound fraction override (overrides baseline.yaml setting). Example: --bound-fraction 0.15")
@@ -2196,7 +2783,10 @@ if __name__ == "__main__":
         execution_mode=args.mode,
         cluster_config=cluster_cfg,
         bound_fraction_override=args.bound_fraction,
+        compute_profile=args.compute_profile,
         objective_aoa_deg=args.objective_aoa,
         min_cl=args.min_cl,
         cokriging_guarded=args.cokriging_guarded,
+        n_hf_init=args.n_hf_init,
+        hf_init_seed=args.hf_init_seed,
     )

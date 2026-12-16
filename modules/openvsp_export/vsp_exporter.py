@@ -15,7 +15,7 @@ logging.basicConfig(level=logging.INFO, format='[vsp_exporter] %(levelname)s: %(
 logger = logging.getLogger(__name__)
 
 # ── OpenVSP Setup ──────────────────────────────────────────────────────────
-vsp_root = r'C:\Users\adum\Downloads\OpenVSP-3.49.0-win64-Python3.13\OpenVSP-3.49.0-win64'
+vsp_root = r'C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64'
 
 # Add DLL directories so _vsp.pyd can resolve its dependencies
 if os.path.isdir(vsp_root):

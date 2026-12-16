@@ -43,6 +43,7 @@ from multi_fidelity_campaign import (  # noqa: E402
     get_conservative_bounds,
     is_relaxed_naca9_design,
 )
+from binary_paths import BinaryResolutionError, resolve_avl_path, resolve_xfoil_path
 
 logging.getLogger().setLevel(logging.WARNING)
 
@@ -107,15 +108,18 @@ def mock_hf(x: np.ndarray, lf_value: float, seed: int, index: int, sigma: float)
 
 
 def make_lf_evaluator(out_dir: Path) -> LowFidelityEvaluator | None:
-    if not (AVL_PATH.is_file() and XFOIL_PATH.is_file()):
+    try:
+        avl_path = resolve_avl_path(str(AVL_PATH))
+        xfoil_path = resolve_xfoil_path(str(XFOIL_PATH))
+    except BinaryResolutionError:
         return None
     runner = AVLRunner(
-        avl_path=str(AVL_PATH),
+        avl_path=avl_path,
         work_dir=str(out_dir / "avl_temp"),
         keep_files=False,
     )
     config = XFoilConfig(
-        binary_path=str(XFOIL_PATH),
+        binary_path=xfoil_path,
         reynolds=500_000.0,
         aoa_start=-2.0,
         aoa_stop=20.0,

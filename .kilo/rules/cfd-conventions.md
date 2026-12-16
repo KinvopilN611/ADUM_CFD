@@ -6,7 +6,8 @@
 
 ## Turbulence and mesh
 - Turbulence model is k-ω SST. Valid wall treatments are y+ ≤ 1 (fully resolved)
-  or y+ ≥ 100 (wall functions). Never suggest y+ of 30 to 60.
+  or y+ ≥ 100 (wall functions). Never suggest y+ of 30 to 60, except for the
+  local `COMPUTE_PROFILE=local` wall-function profile, which is frozen at y+ = 50.
 - Never hardcode cell counts, refinement levels or inflation-layer settings.
   They come from config or from the mesh generator's parameters.
 - A mesh change is only "done" when you have reported: final cell count vs

@@ -23,7 +23,11 @@ class TestAdaptiveStall(unittest.TestCase):
         mock_of.run_sweep.return_value = {
             4.0: {"cl": 0.8, "cd": 0.04, "cm": -0.05, "converged": True}
         }
-        evaluator = MultiFidelityEvaluator(target_area=0.3)
+        evaluator = MultiFidelityEvaluator(
+            target_area=0.3,
+            execution_mode="local",
+            compute_profile="local",
+        )
         
         # Design vector
         X = np.array([0.8, 0.6, -3.0, 5.0, 0.12, 0.02, 0.4, 0.12, 0.02])
@@ -35,7 +39,7 @@ class TestAdaptiveStall(unittest.TestCase):
         aoa_list = mock_of.run_sweep.call_args.kwargs["aoa_list"]
         self.assertEqual(aoa_list, [4.0])
         self.assertAlmostEqual(results["L_D_max"], 20.0)
-        self.assertEqual(results["data_version"], "ld-at-4deg-v1")
+        self.assertEqual(results["data_version"], "ld-at-4deg-v2-local-wf")
         print("Fixed-AoA objective test passed!")
 
     @patch('lf_evaluator.XFoilRunner')

@@ -1,19 +1,128 @@
 """Parse snappyHexMesh and checkMesh logs into a stable JSON summary."""
 
-from __future__ import annotations
-
 import argparse
 import json
 import re
 import struct
 from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+LOCAL_MAX_SEVERE_FRACTION = 0.005
+
+
+class MeshPostValidationError(RuntimeError):
+    """Raised when reconstructed mesh state does not match the snappy layer result."""
+
+
+def parse_wing_surface_n_faces(boundary_text: str) -> int | None:
+    """Return wing_surface nFaces from boundary text, or None when missing."""
+    block = re.search(
+        r"(?ms)^[ \t]*wing_surface[ \t]*\r?\n[ \t]*\{(?P<body>.*?)^[ \t]*\}",
+        boundary_text,
+    )
+    if not block:
+        return None
+    nfaces = re.search(r"\bnFaces\s+(\d+)", block.group("body"))
+    return int(nfaces.group(1)) if nfaces else None
+
+
+def parse_layer_mesh_cell_count(text: str) -> int:
+    matches = re.findall(r"Layer mesh\s*:\s*cells:(\d+)", text, re.IGNORECASE)
+    return int(matches[-1]) if matches else 0
+
+
+def parse_check_mesh_cell_count(text: str) -> int:
+    matching_lines = []
+    counts = []
+    heading_matches = list(re.finditer(r"(?m)^[ \t]*Mesh stats[ \t]*\r?$", text))
+    for heading in heading_matches:
+        section = text[heading.end():]
+        next_heading = re.search(r"(?m)^[^\t \r\n][^\r\n]*$", section)
+        if next_heading:
+            section = section[:next_heading.start()]
+        for line in section.splitlines():
+            match = re.fullmatch(r"[ \t]*cells:[ \t]*(\d+)[ \t]*", line)
+            if match:
+                matching_lines.append(line)
+                counts.append(int(match.group(1)))
+
+    if len(matching_lines) != 1:
+        formatted = repr(matching_lines) if matching_lines else "<none>"
+        raise MeshPostValidationError(
+            "checkMesh Mesh stats parse error: expected exactly one line matching "
+            "^[ \t]*cells:[ \t]*[0-9]+[ \t]*$; "
+            f"matching lines: {formatted}"
+        )
+    return counts[0]
+
+
+def parse_block_mesh_cell_count(text: str) -> int:
+    matches = re.findall(
+        r"(?:nCells|cells|Overall number of cells|Number of cells)\s*[:=]\s*(\d+)",
+        text,
+        re.IGNORECASE,
+    )
+    return int(matches[-1]) if matches else 0
+
+
+def validate_post_mesh(case_dir: Path | str) -> dict:
+    """Validate a reconstructed local mesh against boundary and mesh logs."""
+    case_root = Path(case_dir)
+    boundary_path = case_root / "constant" / "polyMesh" / "boundary"
+    if boundary_path.exists():
+        boundary_text = boundary_path.read_text(encoding="utf-8", errors="replace")
+        wing_n_faces = parse_wing_surface_n_faces(boundary_text)
+    else:
+        wing_n_faces = None
+
+    snappy_path = case_root / "log.snappyHexMesh"
+    check_path = case_root / "log.checkMesh"
+    block_path = case_root / "log.blockMesh"
+    snappy_text = snappy_path.read_text(encoding="utf-8", errors="replace") if snappy_path.exists() else ""
+    check_text = check_path.read_text(encoding="utf-8", errors="replace") if check_path.exists() else ""
+    block_text = block_path.read_text(encoding="utf-8", errors="replace") if block_path.exists() else ""
+
+    layer_cells = parse_layer_mesh_cell_count(snappy_text)
+    check_cells = parse_check_mesh_cell_count(check_text)
+    block_cells = parse_block_mesh_cell_count(block_text)
+
+    if wing_n_faces is None:
+        raise MeshPostValidationError(
+            f"constant/polyMesh/boundary has no wing_surface patch "
+            f"(wing_surface nFaces=missing)"
+        )
+    if wing_n_faces == 0:
+        raise MeshPostValidationError(
+            f"constant/polyMesh/boundary wing_surface patch has nFaces=0 "
+            f"(wing_surface nFaces=0)"
+        )
+    if layer_cells > 0 and check_cells != layer_cells:
+        raise MeshPostValidationError(
+            f"checkMesh cell count={check_cells} does not equal "
+            f"Layer mesh : cells={layer_cells} "
+            f"(checkMesh cells={check_cells}, Layer mesh cells={layer_cells}, blockMesh cells={block_cells})"
+        )
+    if block_cells > 0 and check_cells == block_cells:
+        raise MeshPostValidationError(
+            f"checkMesh cell count={check_cells} equals blockMesh cell count={block_cells}; "
+            f"snappy/wing surface mesh was lost "
+            f"(checkMesh cells={check_cells}, Layer mesh cells={layer_cells}, blockMesh cells={block_cells})"
+        )
+
+    return {
+        "wing_surface_n_faces": wing_n_faces,
+        "check_mesh_cells": check_cells,
+        "layer_mesh_cells": layer_cells,
+        "block_mesh_cells": block_cells,
+    }
 
 
 def is_minor_check_mesh_failure(
     passed: bool,
-    failed_checks: list[str],
-    max_non_ortho: float | None,
-    max_skewness: float | None,
+    failed_checks,
+    max_non_ortho,
+    max_skewness,
     ortho_limit: float = 80.0,
     skew_limit: float = 6.0,
 ) -> bool:
@@ -32,7 +141,7 @@ def _scalar_size(header: bytes) -> int:
     return int(match.group(1)) // 8 if match else 8
 
 
-def _patch_nfaces(case_root: Path, patch: str) -> tuple[int, int] | None:
+def _patch_nfaces(case_root, patch):
     """(startFace, nFaces) of a patch from constant/polyMesh/boundary, ascii only."""
     path = case_root / "constant" / "polyMesh" / "boundary"
     if not path.exists():
@@ -48,7 +157,7 @@ def _patch_nfaces(case_root: Path, patch: str) -> tuple[int, int] | None:
     return int(start.group(1)) if start else 0, int(nfaces.group(1))
 
 
-def read_patch_scalar_field(path: Path, patch: str, n_faces: int | None = None) -> list[float] | None:
+def read_patch_scalar_field(path, patch, n_faces=None):
     """Values of a volScalarField boundaryField patch (ascii or binary); None if unreadable."""
     try:
         data = Path(path).read_bytes()
@@ -84,11 +193,11 @@ def read_patch_scalar_field(path: Path, patch: str, n_faces: int | None = None) 
     return values if len(values) == count else None
 
 
-def layer_field_files(case_dir: Path) -> list[tuple[Path, Path]]:
+def layer_field_files(case_dir):
     """(field file, owning case root); processor fields take precedence over a reconstructed one."""
     processor = sorted(case_dir.glob("processor*/*/nSurfaceLayers"))
     if processor:
-        latest: dict[Path, Path] = {}
+        latest = {}
         for path in processor:
             root = path.parents[1]
             if root not in latest or path.parent.name > latest[root].parent.name:
@@ -101,8 +210,8 @@ def layer_field_files(case_dir: Path) -> list[tuple[Path, Path]]:
     return []
 
 
-def faces_with_layers_histogram(case_dir: Path, patch: str = "wing_surface") -> dict[str, int] | None:
-    histogram: dict[str, int] = {}
+def faces_with_layers_histogram(case_dir, patch="wing_surface"):
+    histogram = {}
     files = layer_field_files(case_dir)
     for path, root in files:
         info = _patch_nfaces(root, patch)
@@ -115,7 +224,7 @@ def faces_with_layers_histogram(case_dir: Path, patch: str = "wing_surface") -> 
     return dict(sorted(histogram.items(), key=lambda item: int(item[0]))) if files and histogram else None
 
 
-def parse_mesh_summary(case_dir: Path) -> dict:
+def parse_mesh_summary(case_dir):
     snappy_path = case_dir / "log.snappyHexMesh"
     check_path = case_dir / "log.checkMesh"
     snappy = snappy_path.read_text(encoding="utf-8", errors="replace") if snappy_path.exists() else ""
@@ -127,6 +236,9 @@ def parse_mesh_summary(case_dir: Path) -> dict:
         "failed_checks": [],
         "max_non_ortho": None,
         "max_skewness": None,
+        "severe_non_ortho_faces": None,
+        "internal_faces": None,
+        "severe_fraction": None,
         "patches": {},
         "final_extrusion_percent": None,
     }
@@ -199,15 +311,30 @@ def parse_mesh_summary(case_dir: Path) -> dict:
         if before_layers:
             summary["castellated_cells"] = int(before_layers[-1].group(1))
 
-    check_cell_matches = re.findall(r"(?:nCells|cells)\s*[:=]\s*(\d+)", check, re.IGNORECASE)
-    if check_cell_matches:
-        summary["n_cells"] = int(check_cell_matches[-1])
+    summary["n_cells"] = parse_check_mesh_cell_count(check)
     ortho = re.findall(r"Mesh non-orthogonality Max:\s*([\d.eE+-]+)", check)
     skew = re.findall(r"Max skewness\s*=\s*([\d.eE+-]+)", check)
+    severe = re.findall(
+        r"Number of severely non-orthogonal \(> 70 degrees\) faces:\s*(\d+)",
+        check,
+    )
+    internal = re.findall(r"[ \t]*internal faces:[ \t]*(\d+)", check)
     if ortho:
         summary["max_non_ortho"] = float(ortho[-1])
     if skew:
         summary["max_skewness"] = float(skew[-1])
+    if severe:
+        summary["severe_non_ortho_faces"] = int(severe[-1])
+    if internal:
+        summary["internal_faces"] = int(internal[-1])
+    if (
+        summary["severe_non_ortho_faces"] is not None
+        and summary["internal_faces"] is not None
+        and summary["internal_faces"] > 0
+    ):
+        summary["severe_fraction"] = (
+            summary["severe_non_ortho_faces"] / summary["internal_faces"]
+        )
     failed = re.findall(r"Failed\s+(\d+)\s+mesh checks?", check, re.IGNORECASE)
     summary["check_mesh_passed"] = bool(
         re.search(r"\bMesh OK\.", check)

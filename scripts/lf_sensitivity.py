@@ -39,6 +39,7 @@ from multi_fidelity_campaign import (  # noqa: E402
     build_wing_from_vector,
     get_conservative_bounds,
 )
+from binary_paths import BinaryResolutionError, resolve_avl_path, resolve_xfoil_path
 
 PARAM_NAMES = [
     "semi_span",
@@ -130,18 +131,19 @@ def gp_first_order_sensitivity(
 
 
 def baseline_eval(out_dir: Path) -> str:
-    avl_path = Path(CAMPAIGN_AVL_PATH)
-    xfoil_path = Path(XFOIL_CONFIG["binary_path"])
-    missing = [str(path) for path in (avl_path, xfoil_path) if not path.is_file()]
-    if missing:
-        raise RuntimeError("Local LF executable missing: " + ", ".join(missing))
+    try:
+        avl_path = resolve_avl_path(str(CAMPAIGN_AVL_PATH))
+        xfoil_path = resolve_xfoil_path(str(XFOIL_CONFIG["binary_path"]))
+    except BinaryResolutionError as exc:
+        raise RuntimeError(f"Local LF executable missing: {exc}") from exc
     runner = AVLRunner(
-        avl_path=str(avl_path),
+        avl_path=avl_path,
         work_dir=str(out_dir / "sensitivity_avl_temp"),
         keep_files=False,
     )
     xfoil_config = dict(XFOIL_CONFIG)
     xfoil_config["objective_aoa_deg"] = 4.0
+    xfoil_config["binary_path"] = xfoil_path
     evaluator = LowFidelityEvaluator(
         runner,
         XFoilConfig(**xfoil_config),

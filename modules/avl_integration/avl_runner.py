@@ -5,10 +5,28 @@ import uuid
 import logging
 import numpy as np
 from pathlib import Path
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, Tuple
 import time
+from binary_paths import AVL_DEFAULT_PATH, BinaryResolutionError, resolve_avl_path
 
 logger = logging.getLogger(__name__)
+
+
+def format_cdcl_block(cdcl_points: Optional[Tuple[float, float, float, float, float, float]]) -> str:
+    """Format AVL CDCL data as: CL1 CD1 CL2 CD2 CL3 CD3."""
+    if cdcl_points is None:
+        return ""
+    if len(cdcl_points) != 6:
+        return ""
+    values = tuple(float(value) for value in cdcl_points)
+    if not all(np.isfinite(value) for value in values):
+        return ""
+    cl1, cd1, cl2, cd2, cl3, cd3 = values
+    if not (cd1 > 0.0 and cd2 > 0.0 and cd3 > 0.0):
+        return ""
+    if not (cl1 < cl2 < cl3):
+        return ""
+    return f"CDCL\n{cl1:.10g} {cd1:.10g} {cl2:.10g} {cd2:.10g} {cl3:.10g} {cd3:.10g}"
 
 
 class AVLRunner:
@@ -16,7 +34,7 @@ class AVLRunner:
     Wrapper for AVL (Athena Vortex Lattice) batch mode analysis.
     """
 
-    def __init__(self, avl_path: str = "C:\\Users\\adum\\Downloads\\avl352.exe", work_dir: str = "./avl_temp", 
+    def __init__(self, avl_path: str = AVL_DEFAULT_PATH, work_dir: str = "./avl_temp", 
                  keep_files: bool = False):
         self.avl_path = avl_path
         self.work_dir = Path(work_dir)
@@ -25,7 +43,9 @@ class AVLRunner:
 
     def analyze(self, wing: Any, v_inf: float = 20.0, rho: float = 1.225,
                 alpha_start: float = 0.0, alpha_end: float = 20.0, 
-                alpha_step: float = 1.0) -> Optional[Dict[str, Any]]:
+                alpha_step: float = 1.0,
+                cdcl_root: Optional[Tuple[float, float, float, float, float, float]] = None,
+                cdcl_tip: Optional[Tuple[float, float, float, float, float, float]] = None) -> Optional[Dict[str, Any]]:
         """
         Run AVL analysis on a wing.
         
@@ -47,10 +67,17 @@ class AVLRunner:
         forces_file = self.work_dir / f"{project_name}_forces.txt"
         
         start_time = time.time()
+        preserve_work_dir = False
 
         try:
             # 1. Generate AVL geometry (now with real airfoils!)
-            self._generate_avl_geometry(wing, avl_file, project_name)
+            self._generate_avl_geometry(
+                wing,
+                avl_file,
+                project_name,
+                cdcl_root=cdcl_root,
+                cdcl_tip=cdcl_tip,
+            )
 
             # 2. Generate run script
             self._generate_run_file(avl_file, run_file, forces_file, 
@@ -60,11 +87,15 @@ class AVLRunner:
             # 3. Execute AVL
             success = self._run_avl(run_file, polar_file)
             if not success:
-                logger.error("AVL execution failed.")
+                preserve_work_dir = True
+                logger.error("AVL execution failed. Preserving AVL work directory: %s", self.work_dir.resolve())
                 return None
 
             # 4. Parse results
             results = self._parse_results(polar_file)
+            if results is None:
+                preserve_work_dir = True
+                logger.error("AVL parsing failed. Preserving AVL work directory: %s", self.work_dir.resolve())
             
             if results:
                 results['time'] = time.time() - start_time
@@ -74,14 +105,23 @@ class AVLRunner:
             return results
 
         except Exception as e:
-            logger.error(f"AVL analysis failed: {e}")
+            preserve_work_dir = True
+            logger.error("AVL analysis failed: %s. Preserving AVL work directory: %s",
+                         e, self.work_dir.resolve())
             return None
             
         finally:
-            if not self.keep_files:
+            if not self.keep_files and not preserve_work_dir:
                 self._cleanup([avl_file, run_file, polar_file, forces_file])
 
-    def _generate_avl_geometry(self, wing: Any, avl_file: Path, project_name: str):
+    def _generate_avl_geometry(
+        self,
+        wing: Any,
+        avl_file: Path,
+        project_name: str,
+        cdcl_root: Optional[Tuple[float, float, float, float, float, float]] = None,
+        cdcl_tip: Optional[Tuple[float, float, float, float, float, float]] = None,
+    ):
         """
         Generate AVL geometry file with REAL airfoil coordinates from CST.
         """
@@ -155,6 +195,9 @@ class AVLRunner:
         else:
             content.append("NACA")
             content.append("0012")
+        root_cdcl_block = format_cdcl_block(cdcl_root)
+        if root_cdcl_block:
+            content.append(root_cdcl_block)
         
         content.extend([
             "#",
@@ -173,6 +216,9 @@ class AVLRunner:
         else:
             content.append("NACA")
             content.append("0012")
+        tip_cdcl_block = format_cdcl_block(cdcl_tip)
+        if tip_cdcl_block:
+            content.append(tip_cdcl_block)
         
         # Write geometry file
         with open(avl_file, 'w', encoding='utf-8') as f:
@@ -225,12 +271,17 @@ class AVLRunner:
         Execute AVL with input script and show output in real-time.
         """
         try:
+            try:
+                resolved_avl_path = resolve_avl_path(self.avl_path)
+            except BinaryResolutionError as exc:
+                logger.error(str(exc))
+                return False
             with open(run_file, 'r') as stdin_file, \
                  open(output_file, 'w') as stdout_file:
                 
                 # Use Popen to capture and mirror output to terminal
                 process = subprocess.Popen(
-                    [self.avl_path],
+                    [resolved_avl_path],
                     stdin=stdin_file,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, # Merge stderr into stdout
@@ -252,6 +303,7 @@ class AVLRunner:
                 
             if process.returncode != 0:
                 logger.debug(f"AVL returned code {process.returncode}")
+                return False
             
             return True
             
@@ -273,10 +325,13 @@ class AVLRunner:
             
         alphas, cls, cds, cms = [], [], [], []
         current_alpha, current_cl, current_cd, current_cm = None, None, None, None
+        fortran_error_line = None
         
         try:
             with open(stdout_file, 'r') as f:
                 for line in f:
+                    if "Fortran runtime error" in line and fortran_error_line is None:
+                        fortran_error_line = line.strip()
                     if "Alpha =" in line:
                         if current_alpha is not None and current_cl is not None and current_cd is not None:
                             alphas.append(current_alpha)
@@ -306,6 +361,8 @@ class AVLRunner:
                 cms.append(current_cm if current_cm is not None else 0.0)
                 
             if not cls:
+                if fortran_error_line is not None:
+                    logger.error("AVL Fortran runtime error: %s", fortran_error_line)
                 logger.error("Failed to parse AVL forces.")
                 return None
                 
