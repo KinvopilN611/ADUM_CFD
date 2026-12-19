@@ -1,9 +1,17 @@
 import sys
 import os
 import inspect
+from pathlib import Path
 
 # Try the deeper path
-vsp_path = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\python\openvsp"
+vsp_path = str(
+    Path.home()
+    / "Downloads"
+    / "OpenVSP-3.49.0-win64-Python3.13"
+    / "OpenVSP-3.49.0-win64"
+    / "python"
+    / "openvsp"
+)
 sys.path.insert(0, vsp_path)
 
 try:

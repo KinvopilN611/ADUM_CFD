@@ -5,9 +5,9 @@ import shutil
 from pathlib import Path
 
 
-AVL_DEFAULT_PATH = r"C:\Users\adum\Downloads\avl352.exe"
-LF_XFOIL_DEFAULT_PATH = r"C:\Users\Uporabnik\Downloads\XFOIL6.99\xfoil.exe"
-XFOIL_DEFAULT_PATH = r"C:\Users\adum\Documents\Xfoil\xfoil.exe"
+AVL_DEFAULT_PATH = str(Path.home() / "Downloads" / "avl352.exe")
+LF_XFOIL_DEFAULT_PATH = str(Path.home() / "Documents" / "Xfoil" / "xfoil.exe")
+XFOIL_DEFAULT_PATH = str(Path.home() / "Documents" / "Xfoil" / "xfoil.exe")
 
 
 class BinaryResolutionError(RuntimeError):

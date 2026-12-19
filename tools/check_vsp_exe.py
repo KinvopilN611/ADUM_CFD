@@ -1,7 +1,14 @@
 import subprocess
 import os
+from pathlib import Path
 
-vsp_exe = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\vsp.exe"
+vsp_exe = str(
+    Path.home()
+    / "Downloads"
+    / "OpenVSP-3.49.0-win64-Python3.13"
+    / "OpenVSP-3.49.0-win64"
+    / "vsp.exe"
+)
 
 print(f"Checking if vsp.exe exists at: {vsp_exe}")
 if os.path.exists(vsp_exe):

@@ -1,6 +1,7 @@
 import sys
 import os
 import re
+from pathlib import Path
 
 def get_imports(filepath):
     print(f"Analyzing {filepath}...")
@@ -28,5 +29,14 @@ def get_imports(filepath):
         print(f"Error: {e}")
 
 if __name__ == "__main__":
-    pyd = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\python\openvsp\openvsp\_vsp.pyd"
+    pyd = str(
+        Path.home()
+        / "Downloads"
+        / "OpenVSP-3.49.0-win64-Python3.13"
+        / "OpenVSP-3.49.0-win64"
+        / "python"
+        / "openvsp"
+        / "openvsp"
+        / "_vsp.pyd"
+    )
     get_imports(pyd)

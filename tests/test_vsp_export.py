@@ -1,9 +1,17 @@
 import sys
 import os
 import inspect
+from pathlib import Path
 
 # Add VSP path
-sys.path.append(r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64\python")
+vsp_python_path = (
+    Path.home()
+    / "Downloads"
+    / "OpenVSP-3.49.0-win64-Python3.13"
+    / "OpenVSP-3.49.0-win64"
+    / "python"
+)
+sys.path.append(str(vsp_python_path))
 try:
     import openvsp as vsp
     print("OpenVSP loaded successfully")

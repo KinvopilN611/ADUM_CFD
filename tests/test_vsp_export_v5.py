@@ -1,7 +1,13 @@
 import sys
 import os
+from pathlib import Path
 
-vsp_base = r"C:\Users\Uporabnik\Downloads\OpenVSP-3.57.1-win64-Python3.13\OpenVSP-3.57.1-win64"
+vsp_base = str(
+    Path.home()
+    / "Downloads"
+    / "OpenVSP-3.49.0-win64-Python3.13"
+    / "OpenVSP-3.49.0-win64"
+)
 python_folder = os.path.join(vsp_base, "python", "openvsp")
 
 # Add to path

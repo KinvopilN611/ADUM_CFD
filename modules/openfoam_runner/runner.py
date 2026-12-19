@@ -1313,7 +1313,12 @@ class OpenFOAMRunner:
         return 0.4
 
     def _apply_profile_to_mesh_config(self, cfg: MeshConfig) -> MeshConfig:
-        if self.execution_mode == "cluster" or not self.compute_profile.is_local:
+        if self.execution_mode == "cluster":
+            cfg.max_final_cells = int(self.compute_profile.target_cells)
+            cfg.hard_max_final_cells = int(self.compute_profile.hard_max_cells)
+            cfg.revalidate()
+            return cfg
+        if not self.compute_profile.is_local:
             return cfg
 
         mean_chord = self.mean_chord

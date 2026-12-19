@@ -21,6 +21,7 @@ from modules.openfoam_runner.compute_profiles import (
 )
 from modules.openfoam_runner.case_generator import CaseGenerator, MeshConfig
 from modules.openfoam_runner.runner import (
+    OpenFOAMRunner,
     _run_ld_monitor_loop,
     _start_console_summary_printer,
     _read_wing_yplus_stats,
@@ -33,6 +34,8 @@ def test_profile_selection_and_frozen_values():
     assert get_compute_profile("local") is LOCAL_PROFILE
     assert get_compute_profile("local_debug") is LOCAL_DEBUG_PROFILE
 
+    assert CLUSTER_PROFILE.target_cells == 1_500_000
+    assert CLUSTER_PROFILE.hard_max_cells == 1_875_000
     assert LOCAL_PROFILE.target_cells == 2_000_000
     assert LOCAL_PROFILE.hard_max_cells == 2_500_000
     assert LOCAL_PROFILE.n_cores == 5
@@ -54,6 +57,37 @@ def test_profile_selection_and_frozen_values():
 
     with pytest.raises(ValueError, match="Unknown COMPUTE_PROFILE"):
         get_compute_profile("not-a-profile")
+
+
+def test_cluster_profile_overrides_saved_cell_limits_before_mesh_selection(tmp_path: Path):
+    stl = tmp_path / "wing.stl"
+    stl.write_text("solid wing\nendsolid wing\n", encoding="utf-8")
+    cfg = MeshConfig(max_final_cells=6_000_000, hard_max_final_cells=7_500_000)
+    runner = object.__new__(OpenFOAMRunner)
+    runner.base_work_dir = str(tmp_path / "run")
+    runner.execution_mode = "cluster"
+    runner.compute_profile = CLUSTER_PROFILE
+    runner._mesh_config_memo = {}
+    mesh_result = {
+        "mesh_jobs": 1,
+        "quality": {"n_cells": 1_400_000},
+        "estimate": {"surface": 0, "wake": 0, "background": 0, "layers": 0},
+    }
+
+    with patch(
+        "modules.openfoam_runner.runner.choose_mesh_config",
+        side_effect=lambda geometry, config: config,
+    ) as choose, patch.object(runner, "_ensure_mesh_once", return_value=mesh_result) as mesh_once:
+        runner.ensure_mesh(stl, cfg)
+
+    selected = choose.call_args.args[1]
+    assert selected.max_final_cells == 1_500_000
+    assert selected.hard_max_final_cells == 1_875_000
+    assert mesh_once.call_args.args[1] is selected
+    assert selected.n_surface_layers == cfg.n_surface_layers
+    assert selected.expansion_ratio == cfg.expansion_ratio
+    assert cfg.max_final_cells == 6_000_000
+    assert cfg.hard_max_final_cells == 7_500_000
 
 
 def test_loader_refuses_mixed_profile_and_data_version():

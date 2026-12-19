@@ -1,6 +1,6 @@
 {
-  "n_low": 10,
-  "n_iter": 3,
+  "n_low": 50,
+  "n_iter": 10,
   "hf_budget": 50,
   "n_hf_init": 8,
   "hf_init_seed": 2024,
@@ -54,19 +54,19 @@
   },
   "te_thickness_coefficient": -0.1015,
   "use_synthetic": false,
-  "execution_mode": "local",
-  "ssh_auth_mode": "SSH Key",
+  "execution_mode": "cluster",
+  "ssh_auth_mode": "Password",
   "cluster_hostname": "hpc-core.um.si",
   "cluster_username": "adum",
   "cluster_remote_base": "/home/adum/openfoam_test",
   "cluster_solver_cmd": "foamRun",
-  "cluster_node_list": "hpc-core-15",
+  "cluster_node_list": "hpc-core-14",
   "ssh_key_path": "",
-  "ssh_password": "",
-  "avl_path": "C:\\Users\\Uporabnik\\Downloads\\avl352.exe",
-  "xfoil_path": "C:\\Users\\Uporabnik\\Downloads\\XFOIL6.99\\xfoil.exe",
-  "of_work_dir": "C:\\Users\\Uporabnik\\Documents\\Nik_MAG\\results\\of_runs",
-  "n_cores": 6,
+  "ssh_password": "Aero2026CFD!",
+  "avl_path": "C:\\Users\\adum\\Downloads\\avl352.exe",
+  "xfoil_path": "C:\\Users\\adum\\Documents\\Xfoil\\xfoil.exe",
+  "of_work_dir": "C:\\Users\\adum\\Documents\\MF\\Code\\results\\of_runs",
+  "n_cores": 16,
   "of_end_time": 500,
   "mesh": {
     "background_cell_size": 0.4,
@@ -196,7 +196,7 @@
     "y_plus_target": 1.0
   },
   "mesh_config_version": 6,
-  "checkpoint_path": "",
-  "job_status": "failed",
-  "campaign_id": "mf_optim_20261215_223013_47f5af4e"
+  "checkpoint_path": "C:\\Users\\adum\\Documents\\MF\\Code\\results\\checkpoints\\mf_optim_20261216_143201_7feebd39_latest.json",
+  "job_status": "running",
+  "campaign_id": "mf_optim_20261216_143201_7feebd39"
 }
